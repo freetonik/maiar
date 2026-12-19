@@ -1,0 +1,87 @@
+{
+  "mf-contrast": {
+    "files": 1,
+    "added": 1,
+    "removed": 0
+  },
+  "mf-cache": {
+    "files": 2,
+    "added": 43,
+    "removed": 5
+  },
+  "mf-reader": {
+    "files": 5,
+    "added": 84,
+    "removed": 1
+  },
+  "mf-admin": {
+    "files": 6,
+    "added": 294,
+    "removed": 171
+  },
+  "mf-accounts": {
+    "files": 5,
+    "added": 240,
+    "removed": 7
+  },
+  "mf-cleanup": {
+    "files": 3,
+    "added": 98,
+    "removed": 18
+  },
+  "mf-frame": {
+    "files": 5,
+    "added": 285,
+    "removed": 23
+  },
+  "mf-height": {
+    "files": 3,
+    "added": 45,
+    "removed": 76
+  },
+  "mf-color": {
+    "files": 1,
+    "added": 4,
+    "removed": 4
+  },
+  "mf-surf": {
+    "files": 6,
+    "added": 53,
+    "removed": 54
+  },
+  "mf-scope": {
+    "files": 5,
+    "added": 13,
+    "removed": 59
+  },
+  "mf-feeds": {
+    "files": 2,
+    "added": 51,
+    "removed": 6
+  },
+  "mf-render": {
+    "files": 6,
+    "added": 62,
+    "removed": 16
+  },
+  "mf-sanitize": {
+    "files": 8,
+    "added": 629,
+    "removed": 197
+  },
+  "mf-recovery": {
+    "files": 6,
+    "added": 136,
+    "removed": 47
+  },
+  "mf-email": {
+    "files": 4,
+    "added": 40,
+    "removed": 20
+  },
+  "mf-roles": {
+    "files": 5,
+    "added": 52,
+    "removed": 7
+  }
+}
