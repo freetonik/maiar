@@ -30,6 +30,24 @@ test('compare reconstructs skipped steps and honors direction and renamed paths'
   assert.equal(compareFiles(css[0], css[0]).hunks, '')
 })
 
+test('deleting earlier nodes does not change the file contents of surviving revisions', () => {
+  const diffOnly = []
+  for (const history of histories) {
+    const all = versions(history)
+    if (!all.length) {
+      assert.equal(history.steps.length,1)
+      diffOnly.push(history.path)
+      continue
+    }
+    history.steps.forEach((step,i) => {
+      const [alone] = versions({...history,steps:[step]})
+      assert.equal(alone.text,all[i].text,step.path)
+    })
+  }
+  assert.deepEqual(diffOnly,['package-lock.json','package.json','public/assets/style.css','src/handlers/feeds/feedAdmin.ts',
+    'src/handlers/search/search.ts','src/items.ts','src/utils.ts','wrangler.toml'])
+})
+
 test('parallel PRs use their own bases and deleted files have an empty final state', () => {
   const parallel = versions(find('src/index.ts'))
   assert.match(parallel[0].text, /handleRandom/)

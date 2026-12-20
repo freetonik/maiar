@@ -5,8 +5,10 @@ export type Excerpt = DiffSource & { start: number; end: number; label: string; 
 export type DiffRow = { raw: string; before?: number; after?: number }
 
 export function diffRows(hunks: string): DiffRow[] {
+  if (!hunks) return []
   let before = 0, after = 0
   return hunks.replace(/\n$/, '').split('\n').map(raw => {
+    if (raw.startsWith('\\')) return { raw }
     const range = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/)
     if (range) {
       before = Number(range[1])

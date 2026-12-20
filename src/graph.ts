@@ -1,31 +1,42 @@
 import type { Excerpt } from './diff-context.ts'
+import type { LiveDiff } from './file-history.ts'
 
 export const agents = ['Claude', 'Gemini', 'GPT-5'] as const
 export type Agent = typeof agents[number]
 export type Point = { x: number; y: number }
 export type Camera = Point & { zoom: number }
 export type Asset = { name: string; url: string; type: string }
+export type ModelSettings = { model?: string; effort?: string }
 export type Card = Point & {
   id: string
   parents: string[]
-  kind: 'prompt' | 'note' | 'tests' | 'patch' | 'resource'
+  kind: 'prompt' | 'note' | 'tests' | 'patch' | 'resource' | 'group'
   title: string
   text: string
   time: string
   agent?: Agent | 'Codex'
+  run?: 'Queued' | 'Running' | 'Complete' | 'Failed' | 'Stopped'
+  changes?: LiveDiff[]
   pr?: number
-  draft?: Agent[]
+  draft?: (Agent | 'Codex')[]
+  width?: number
+  settings?: Partial<Record<Agent | 'Codex', ModelSettings>>
+  requested?: ModelSettings
+  actualModel?: string
   combine?: boolean
   result?: { index: number; count: number; task: string; source?: string }
   omitParent?: boolean
   files?: Asset[]
+  paths?: string[]
   refs?: string[]
   excerpt?: Excerpt
   session?: string
   version?: number
 }
 export type Session = { id: string; name: string; root?: string }
-export type Project = { cards: Card[]; sessions: Session[] }
+export type Group = { id: string; name: string; members: string[]; collapsed: boolean }
+export type Project = { cards: Card[]; sessions: Session[]; groups?: Group[] }
+export const busy = (card: Card) => card.run === 'Queued' || card.run === 'Running'
 export const overview = { id: 'all', name: 'All sessions' }
 const approaches = [
   'Set deduplicate to true to share a pending promise per ID. Delete the entry in finally so every settled request releases its key.',
@@ -46,32 +57,34 @@ export const example: Project = {
   ],
 }
 
+export function draftWidth(width = 688) {
+  const available = (globalThis.innerWidth || 1280) - 54
+  return Math.max(304, Math.min(available, Math.max(344, width)))
+}
+
 export function size(card: Card) {
   switch (card.kind) {
+    case 'group': return { w: 288, h: 104 }
     case 'patch': return { w: 474, h: 500 }
-    case 'prompt': return card.draft ? { w: 344, h: 238 } : { w: 304, h: card.id === 'start' || card.refs?.length || card.excerpt ? 209 : 158 }
-    case 'resource': return { w: 290, h: 222 }
+    case 'prompt': return card.draft ? { w: draftWidth(card.width), h: 238 } : { w: 304, h: card.id === 'start' || card.refs?.length || card.excerpt ? 209 : 158 }
+    case 'resource': return { w: 290, h: card.paths ? 83 + 25*Math.min(4,card.paths.length) : 222 }
     case 'tests': return { w: 334, h: 269 }
     case 'note': return { w: 334, h: 216 }
   }
 }
 
-export function related(cards: Card[], id: string, upstream = false) {
-  const found = new Set([id])
-  const todo = [id]
-  while (todo.length) {
-    const current = todo.pop()
-    for (const card of cards) {
-      const next = upstream ? (card.id === current ? card.parents : [])
-        : (card.parents.includes(current!) ? [card.id] : [])
-      for (const key of next) {
-        if (!found.has(key)) {
-          found.add(key)
-          todo.push(key)
-        }
-      }
+export function related(cards: Card[], roots: string | string[], upstream = false) {
+  const links = new Map<string,string[]>()
+  for (const card of cards) {
+    if (upstream) links.set(card.id,card.parents)
+    else for (const parent of card.parents) {
+      if (!links.has(parent)) links.set(parent,[])
+      links.get(parent)!.push(card.id)
     }
   }
+  // Set iteration visits newly added nodes once, including at a fork or join.
+  const found = new Set(typeof roots === 'string' ? [roots] : roots)
+  for (const id of found) for (const next of links.get(id) ?? []) found.add(next)
   return found
 }
 
@@ -84,6 +97,24 @@ export function bounds(cards: Card[]) {
 
 export function detailLevel(zoom: number) {
   return zoom < .24 ? 'miniature' : zoom < .62 ? 'compact' : 'full'
+}
+
+export function inRectangle(cards: Card[], cam: Camera, a: Point, b: Point) {
+  const left = (Math.min(a.x,b.x)-cam.x)/cam.zoom, right = (Math.max(a.x,b.x)-cam.x)/cam.zoom
+  const top = (Math.min(a.y,b.y)-cam.y)/cam.zoom, bottom = (Math.max(a.y,b.y)-cam.y)/cam.zoom
+  return cards.filter(c => !c.draft && c.x <= right && c.y <= bottom &&
+    c.x + size(c).w >= left && c.y + size(c).h >= top).map(c => c.id)
+}
+
+export function moveCards(cards: Card[], origins: Map<string, Point>, delta: Point) {
+  return cards.map(card => {
+    const start = origins.get(card.id)
+    return start ? { ...card, x: start.x + delta.x, y: start.y + delta.y } : card
+  })
+}
+
+export function quotedText(text: string) {
+  return text.replace(/^/gm, '> ') + '\n\n'
 }
 
 export function fit(cards: Card[], width: number, height: number, max = 1.12): Camera {
@@ -218,14 +249,11 @@ export function simulate(cards: Card[], parent: Card, agent: Agent, retry?: Card
 
 export function visible(cards: Card[], s: Session) {
   if (s.id === overview.id) return cards
-  const ids = s.root ? related(cards, s.root) : new Set()
-  for (const c of cards) {
-    if (c.session === s.id && c.kind === 'prompt' && !ids.has(c.id)) {
-      for (const id of related(cards, c.id)) ids.add(id)
-    }
-  }
-  const refs = cards.filter(c => ids.has(c.id)).flatMap(c => c.excerpt ? [c.excerpt.node, ...c.refs ?? []] : c.refs ?? [])
-  return cards.filter(c => ids.has(c.id) || c.session === s.id || refs.includes(c.id))
+  const roots = cards.filter(c => c.session === s.id && c.kind === 'prompt').map(c => c.id)
+  if (s.root) roots.push(s.root)
+  const ids = related(cards,roots)
+  const refs = new Set(cards.filter(c => ids.has(c.id)).flatMap(c => c.excerpt ? [c.excerpt.node, ...c.refs ?? []] : c.refs ?? []))
+  return cards.filter(c => ids.has(c.id) || c.session === s.id || refs.has(c.id))
 }
 
 // Start close enough to read the first exchange, including the checks for competing patches.
@@ -251,24 +279,31 @@ export function sessionEntry(cards: Card[], session: Session, narrow: boolean) {
   return [...first, ...prompts, ...checks]
 }
 
-export function turn(cards: Card[], position: Point | Card, text: string, refs: string[], models: readonly Agent[], parent?: Card) {
+export function turn(cards: Card[], position: Point | Card, text: string, refs: string[], models: readonly (Agent | 'Codex')[], parent?: Card, live = false) {
   const draft = 'id' in position ? position : undefined
   const prompt: Card = {
     id: draft?.id ?? uid(), kind: 'prompt', title: text.slice(0, 32), text, refs,
     time: now(), parents: draft?.parents ?? (parent ? [parent.id] : []),
     x: position.x, y: position.y, session: draft?.session, omitParent: draft?.omitParent,
     excerpt: draft?.omitParent ? undefined : draft?.excerpt,
+    settings: draft?.settings,
   }
   const next = [...cards.filter(c => c.id !== prompt.id), prompt]
   const byId = new Map(next.map(c => [c.id, c]))
   const parts = topics(prompt, byId)
-  const split = !draft?.combine && parts.length > 1
+  const split = !live && !draft?.combine && parts.length > 1
   const minifeed = prompt.session === 'minifeed' || contextIds(prompt).some(id => {
     const input = byId.get(id)
     return id.startsWith('mf-') || (input?.result && input.version == null)
   })
   const jobs = split ? parts : [{ task: text, source: parts.length === 1 ? parts[0].source : undefined }]
-  const results = models.flatMap(agent => jobs.map((job, index) => {
+  const results: Card[] = models.flatMap(agent => jobs.map((job, index) => {
+    if (live) return {
+      id: uid(), kind: 'note', parents: [prompt.id], agent, run: 'Queued', session: prompt.session,
+      requested: prompt.settings?.[agent] ?? {},
+      x: prompt.x + size(prompt).w + 100, y: prompt.y, time: now(), title: text.split('\n')[0], text: 'Waiting for the checkout…',
+    } satisfies Card
+    if (agent === 'Codex') throw new Error('Codex requires a live workspace.')
     const result = simulate(next, prompt, agent, undefined, split || minifeed || prompt.excerpt ? { ...job, index, count: jobs.length } : undefined)
     next.push(result)
     return result
@@ -279,7 +314,7 @@ export function turn(cards: Card[], position: Point | Card, text: string, refs: 
   if (draft) {
     // Keep the planned position. Only the new replies need free space.
     results[0].y += (size(prompt).h - height)/2
-    y = place(cards, results[0], { w: width, h: height }, 24).y
+    y = place(cards.filter(c => c.id !== prompt.id), results[0], { w: width, h: height }, 24).y
   } else {
     const h = Math.max(height, size(prompt).h)
     if (parent) prompt.y += (size(parent).h - h)/2

@@ -1,13 +1,45 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addContext, contextIds, discardDraft, agents, alternatives, bounds, example, place, related, simulate, size, turn, visible, zoomAt } from '../src/graph.ts'
+import { addContext, contextIds, discardDraft, agents, alternatives, bounds, example, inRectangle, moveCards,
+  place, quotedText, related, simulate, size, turn, visible, zoomAt } from '../src/graph.ts'
 
 const cards = example.cards
 const [start, analysis, suite, patch] = cards
 
+test('a reverse drag selects intersecting nodes at the current zoom without including drafts', () => {
+  const cam = {x:-100,y:50,zoom:.5}
+  const draft = { ...analysis, id:'draft', draft:['Claude'] }
+  assert.deepEqual(inRectangle([...cards,draft],cam,{x:280,y:200},{x:90,y:100}),['analysis','tests'])
+})
+
+test('group drag uses the initial positions on every move and keeps live updates', () => {
+  const origins = new Map([[analysis.id,analysis],[start.id,start]])
+  const first = moveCards(cards,origins,{x:40,y:20})
+  const updated = first.map(c => c.id === analysis.id ? {...c,text:'Reply arrived'} : c)
+  const moved = moveCards(updated,origins,{x:-12.5,y:80})
+  assert.equal(moved[0].x,-12.5)
+  assert.equal(moved[0].y,244)
+  assert.equal(moved[1].x-moved[0].x,analysis.x-start.x)
+  assert.equal(moved[1].y-moved[0].y,analysis.y-start.y)
+  assert.equal(moved[1].text,'Reply arrived')
+  assert.equal(moved[2],suite)
+  assert.equal(moved[3],patch)
+})
+
+test('quoting code preserves blank lines and indentation and starts a fresh paragraph', () => {
+  assert.equal(quotedText('first\n\n  second'),'> first\n> \n>   second\n\n')
+})
+
 test('following one branch includes the shared result but excludes its other source', () => {
   assert.deepEqual(related(cards, analysis.id), new Set([analysis.id, patch.id]))
   assert.deepEqual(related(cards, patch.id, true), new Set([analysis.id, patch.id, suite.id, start.id]))
+})
+
+test('focus across multiple roots visits shared descendants once and ignores context links', () => {
+  const other = { ...start, id:'other', refs:[analysis.id] }
+  const selected = [analysis.id,suite.id]
+  assert.deepEqual(related([...cards,other],selected),new Set(['analysis','tests','patch']))
+  assert.deepEqual(related(cards,selected,true),new Set(['analysis','tests','start']))
 })
 
 test('regeneration creates a sibling and keeps both input branches', () => {

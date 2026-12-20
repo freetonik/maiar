@@ -6,6 +6,13 @@ import { contextIds, example, turn, topics } from '../src/graph.ts'
 const rows = diffRows('@@ -8,2 +8,3 @@\n keep\n-old\n+one\n+two\n@@ -42 +43 @@\n-x\n+y\n')
 const origin = { node: 'patch', index: 0, path: 'users.ts', revision: 'Pending map' }
 
+test('a missing final newline marker does not move the next added line', () => {
+  const rows = diffRows('@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n')
+  assert.equal(excerpt(origin, rows, 3, 3).label, '+1')
+  assert.equal(rows[2].before, undefined)
+  assert.deepEqual(diffRows(''), [])
+})
+
 test('a range preserves added and removed sides, direction, whitespace, and hunk offsets', () => {
   const part = excerpt(origin, rows, 4, 2)
   assert.equal(part.text, '-old\n+one\n+two')

@@ -1,5 +1,6 @@
 import { memo, useMemo, type CSSProperties, type Dispatch, type SetStateAction, useRef, useEffect, useState, type PointerEvent } from 'react'
-import { bounds, contextIds, size, zoomAt, type Point, type Card, type Camera } from './graph.ts'
+import { bounds, contextIds, inRectangle, size, zoomAt, type Point, type Card, type Camera } from './graph.ts'
+import type { GroupFrame } from './groups.ts'
 
 type LinkProps = { cards: Card[]; path: Set<string> | null; selected?: Card }
 
@@ -16,7 +17,7 @@ function edgeGeometry(from: Card, to: Card, ref = false) {
   const left = !ref || from.x + size(from).w <= to.x
   const excerpt = to.excerpt?.node === from.id && !to.omitParent
   const x = from.x + (left ? size(from).w : 0)
-  const y = from.y + (excerpt && from.pr ? size(from).h - 25 : size(from).h / 2)
+  const y = from.y + (excerpt && (from.pr || from.changes?.length) ? size(from).h - 25 : size(from).h / 2)
   const endX = to.x + (right ? size(to).w : 0)
   const endY = to.y + size(to).h * (excerpt ? to.draft ? .66 : .84 : ref && to.draft ? .66 : .5)
   const d = Math.max(50, Math.abs(endX - x) * .54)
@@ -32,7 +33,7 @@ const Edges = memo(function Edges({ cards, path, selected }: LinkProps) {
     const ref = to.refs?.includes(id)
     const { x, y, endX, endY, curve } = edgeGeometry(from, to, ref)
     const excluded = to.omitParent && to.parents.includes(id)
-    const active = !excluded && (selected === to || (path?.has(id) && path.has(to.id)))
+    const active = !excluded && (selected?.id === to.id || (path?.has(id) && path.has(to.id)))
     return <g key={id + to.id} className={(ref ? 'reference ' : !excluded && to.excerpt?.node === id ? 'excerptLink ' : '') + (active ? 'highlight' : path || excluded ? 'dim' : '')}>
       <path strokeWidth={active ? 'var(--active)' : 'var(--normal)'} d={curve} strokeDasharray={ref ? 'var(--dash)' : undefined}/>
       <circle cx={x} cy={y} r={4.5}/><circle cx={endX} cy={endY} r={4.5}/>
@@ -73,13 +74,17 @@ export function LinkPreview({ connection, cam, target }: { connection: Connectio
 
 type PanProps = {
   cam: Camera; setCam: Dispatch<SetStateAction<Camera>>; cards: Card[]
-  move: (id: string, p: Point) => void; select: (id: string, additive?: boolean) => void
+  selection: string[]; move: (origins: Map<string, Point>, delta: Point) => void
+  frames: GroupFrame[]
+  select: (id: string, additive?: boolean) => void
   connect: (draft: Card, id?: string) => void
+  selectArea?: (ids: string[]) => void
 }
 
-export function usePan({ cam, setCam, cards, move, select, connect }: PanProps) {
+export function usePan({ cam, setCam, cards, frames, selection, move, select, connect, selectArea }: PanProps) {
   const area = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ origin: Point; start: Point; id?: string; moved: boolean } | null>(null)
+  const drag = useRef<{ origin: Camera; start: Point; id?: string; nodes?: Map<string, Point>; moved: boolean; box: boolean } | null>(null)
+  const [rectangle, setRectangle] = useState<CSSProperties>()
   const fingers = useRef(new Map<number, Point>())
   const [panning, pan] = useState(false)
   const [connection, link] = useState<Connection>()
@@ -128,10 +133,22 @@ export function usePan({ cam, setCam, cards, move, select, connect }: PanProps) 
       link({ pointer: e.pointerId, source: card, start: { x: e.clientX, y: e.clientY } })
       return
     }
-    if (target.closest('button,a,pre,textarea,input,.popup,.chips')) return
+    if (target.closest('button,a,textarea,input,.popup,.chips')) return
+    const frameId = target.closest<HTMLElement>('[data-group]')?.dataset.group
+    const frame = frames.find(f => f.group.id === frameId)
+    const group = id && selection.length > 1 && selection.includes(id)
+    if (group) e.preventDefault()
+    else if (!e.shiftKey && target.closest('pre')) return
+    else if (!e.shiftKey && !e.metaKey && !e.ctrlKey && target.closest('.preview')) {
+      if (id) select(id)
+      return
+    }
     fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    drag.current = fingers.current.size === 1 ? { origin: card ?? cam, id,
-      start: { x: e.clientX, y: e.clientY }, moved: false } : null
+    const ids = group && new Set(selection)
+    const moving = frame?.members ?? (ids ? cards.filter(c => ids.has(c.id)) : card ? [card] : [])
+    drag.current = fingers.current.size === 1 ? { origin: cam, id,
+      nodes: moving.length ? new Map(moving.map(c => [c.id,c])) : undefined,
+      start: { x: e.clientX, y: e.clientY }, moved: false, box: !!selectArea && e.shiftKey && !id && !frame } : null
   }
   function onPointerMove(e: PointerEvent) {
     if (connection?.pointer === e.pointerId) {
@@ -156,8 +173,12 @@ export function usePan({ cam, setCam, cards, move, select, connect }: PanProps) 
     if (!d.moved && Math.hypot(dx, dy) < 4) return
     d.moved = true
     e.currentTarget.setPointerCapture(e.pointerId)
+    if (d.box) {
+      setRectangle({ left: Math.min(d.start.x,e.clientX), top: Math.min(d.start.y,e.clientY), width: Math.abs(dx), height: Math.abs(dy) })
+      return
+    }
     pan(true)
-    if (d.id) move(d.id, { x: d.origin.x + dx/cam.zoom, y: d.origin.y + dy/cam.zoom })
+    if (d.nodes) move(d.nodes, { x: dx/d.origin.zoom, y: dy/d.origin.zoom })
     else setCam({ ...cam, x: d.origin.x + dx, y: d.origin.y + dy })
   }
   function onPointerUp(e: PointerEvent) {
@@ -171,12 +192,17 @@ export function usePan({ cam, setCam, cards, move, select, connect }: PanProps) 
       return
     }
     fingers.current.delete(e.pointerId)
-    if (drag.current && !drag.current.moved && e.type === 'pointerup') select(drag.current.id ?? '', e.shiftKey || e.metaKey || e.ctrlKey)
+    const d = drag.current
+    if (d && e.type === 'pointerup') {
+      if (d.box && d.moved) selectArea?.(inRectangle(cards,cam,d.start,{ x:e.clientX, y:e.clientY }))
+      else if (!d.moved && !d.box && (d.id || !d.nodes)) select(d.id ?? '', e.shiftKey || e.metaKey || e.ctrlKey)
+    }
+    setRectangle(undefined)
     drag.current = null
     pan(false)
   }
-  return { connection, cancelLink: () => link(undefined), ref: area,
-    className: 'canvas' + (connection ? ' connecting' : panning ? ' panning' : ''),
+  return { connection, rectangle, cancelLink: () => link(undefined), ref: area,
+    className: 'canvas' + (selection.length > 1 ? ' multi' : '') + (connection ? ' connecting' : panning ? ' panning' : ''),
     onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
     onLostPointerCapture: (e: PointerEvent) => { if (connection?.pointer === e.pointerId) link(undefined) } }
 }
@@ -186,7 +212,7 @@ export function MapView({ cards, selected, cam, setCam }: Pick<PanProps, 'cam'|'
   const scale = Math.min(140/w,76/h)
   const left = 82 - (x+w/2)*scale, top = 50 - (y+h/2)*scale
   const dots = useMemo(() => cards.map(c => <rect key={c.id} x={left+c.x*scale} y={top+c.y*scale} width={size(c).w*scale}
-      height={size(c).h*scale} rx={2} fill={selected === c.id ? '#6396fa' : c.draft ? '#d38e20' : c.kind === 'prompt' ? '#f5d490' : '#dfe3e9'}/>), [cards, left, top, scale, selected])
+      height={size(c).h*scale} rx={2} fill={selected === c.id ? '#6396fa' : c.kind === 'group' ? '#9782da' : c.draft ? '#d38e20' : c.kind === 'prompt' ? '#f5d490' : '#dfe3e9'}/>), [cards, left, top, scale, selected])
   return <svg className="map panel" width={164} height={100} onPointerDown={e => {
     const r = e.currentTarget.getBoundingClientRect()
     setCam({ ...cam, x: innerWidth/2 - (e.clientX-r.left-left)/scale*cam.zoom,

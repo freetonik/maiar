@@ -2,11 +2,13 @@ import { ChevronLeft, ChevronRight, History } from 'lucide-react'
 import { diffs } from './file-history.ts'
 import { diffRows } from './diff-context.ts'
 import { DiffLines } from './diff-lines.tsx'
+import type { Card } from './graph.ts'
 
-export default function Changes({ id, index, select, trace }: {
-  id: string; index: number; select: (index: number) => void; trace?: (index: number) => void
+export default function Changes({ card, index, select, trace }: {
+  card: Card; index: number; select: (index: number) => void; trace?: (index: number) => void
 }) {
-  const { base, tip, files } = diffs[id]
+  const { id } = card
+  const { base, tip, files } = card.changes ? { base:'Before', tip:card.agent + ' · ' + card.time, files:card.changes } : diffs[id]
   const file = files[index]
   return <div className="messageBody diffView">
     <div className="row diffNav">
