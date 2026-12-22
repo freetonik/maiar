@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addContext, contextIds, discardDraft, agents, alternatives, bounds, example, inRectangle, moveCards,
-  place, quotedText, related, simulate, size, turn, visible, zoomAt } from '../src/graph.ts'
+import { addContext, contextIds, discardDraft, bounds, inRectangle, moveCards,
+  place, quotedText, related, removeCards, size, turn, visible, zoomAt } from '../src/graph.ts'
+import { cards } from './graph-fixture.mjs'
 
-const cards = example.cards
 const [start, analysis, suite, patch] = cards
 
 test('a reverse drag selects intersecting nodes at the current zoom without including drafts', () => {
@@ -42,19 +42,23 @@ test('focus across multiple roots visits shared descendants once and ignores con
   assert.deepEqual(related(cards,selected,true),new Set(['analysis','tests','start']))
 })
 
-test('regeneration creates a sibling and keeps both input branches', () => {
-  const result = simulate(cards, analysis, patch.agent, patch)
-  assert.deepEqual(result.parents, patch.parents)
-  assert.notEqual(result.version, patch.version)
-  assert.deepEqual(alternatives([...cards, result], patch), [patch, result])
-  assert.ok(result.y > patch.y + size(patch).h)
+test('deleting selected branches removes shared descendants once and clears links on surviving nodes', () => {
+  const linked = { ...start, id:'linked', refs:[start.id,patch.id], dependencies:[suite.id], excerpt:{node:patch.id} }
+  const waiting = { ...analysis, id:'waiting', run:'Queued', worktree:{inputs:[patch.id]} }
+  const graph = [...cards,linked,waiting]
+  const removed = related(graph,[analysis.id,suite.id])
+  assert.deepEqual(removed,new Set([analysis.id,suite.id,patch.id]))
+  const [kept, context, job] = removeCards(graph,removed)
+  assert.equal(kept,start)
+  assert.deepEqual(context, { ...linked, refs:[start.id], dependencies:[], excerpt:undefined })
+  assert.equal(job,waiting)
 })
 
 test('hidden branches cannot split a prompt from its parallel results', () => {
   const occupied = [{ ...patch, x: 404, y: 0 }]
-  const [prompt, ...results] = turn(occupied, { x: 0, y: 0 }, 'Fix the issue', [], agents)
+  const [prompt, ...results] = turn(occupied, { x: 0, y: 0 }, 'Fix the issue', [], ['Codex','Claude'])
   assert.ok(prompt.y > size(patch).h)
-  assert.equal(new Set(results.map(r => r.version)).size, 3)
+  assert.deepEqual(results.map(r => r.run), ['Queued','Queued'])
   for (const result of results) assert.deepEqual(result.parents, [prompt.id])
   assert.equal(prompt.y + size(prompt).h/2, results[0].y + bounds(results).h/2)
   assert.ok(results[1].y >= results[0].y + size(results[0]).h)
@@ -66,7 +70,7 @@ test('a blank session excludes unrelated files until a prompt references one', (
   assert.deepEqual(visible([...cards, file], session), [])
   const branch = turn([file], { x: 0, y: 0 }, 'Create a patch', ['ref'], ['Claude'])
   assert.deepEqual(visible([file, ...branch], { ...session, root: branch[0].id }), [file,...branch])
-  assert.match(branch[1].text, /trace.log/)
+  assert.deepEqual(contextIds(branch[0]), ['ref'])
 })
 
 test('zooming leaves the world point under the cursor in place', () => {
@@ -75,18 +79,9 @@ test('zooming leaves the world point under the cursor in place', () => {
   assert.equal(next.y + 70*next.zoom, 100)
 })
 
-test('parallel reviews give different feedback and follow-up tests run against the reviewed patch', () => {
-  const branch = turn(cards, {x: 1500,y: 0}, 'Review', [], agents, patch)
-  assert.equal(new Set(branch.slice(1).map(c => c.text)).size, 3)
-  for (const review of branch.slice(1)) {
-    const [,checks] = turn([...cards,...branch], {x:2400,y:0}, 'Run tests', [], ['Claude'], review)
-    assert.equal(checks.version, patch.version)
-  }
-})
-
 test('sending a planned prompt keeps its position, identity and sibling drafts', () => {
-  const a = { ...start, id: 'a', parents: [suite.id], draft: ['Claude', 'Gemini'], text: 'Review retries' }
-  const b = { ...a, id: 'b', y: 460, draft: ['GPT-5'], text: 'Test retries' }
+  const a = { ...start, id: 'a', parents: [suite.id], draft: ['Claude', 'Codex'], text: 'Review retries' }
+  const b = { ...a, id: 'b', y: 460, draft: ['Codex'], text: 'Test retries' }
   const [prompt, one, two] = turn([...cards.slice(1), a, b], a, a.text, [], a.draft)
   assert.deepEqual([prompt.id, prompt.x, prompt.y], [a.id, a.x, a.y])
   assert.deepEqual(prompt.parents, [suite.id])
@@ -98,14 +93,12 @@ test('sending a planned prompt keeps its position, identity and sibling drafts',
   assert.equal(b.text, 'Test retries')
 })
 
-test('excluding a parent changes the simulated test target without removing the branch', () => {
+test('excluding a parent keeps the branch and sends only the replacement context', () => {
   const draft = { ...start, parents: [patch.id], text: 'Run tests', draft: ['Claude'] }
-  assert.equal(simulate(cards, draft, 'Claude').version, patch.version)
   const excluded = { ...draft, omitParent: true }
-  assert.equal(simulate(cards, excluded, 'Claude').version, -1)
-  const replacement = { ...patch, id: 'alt', version: 2 }
-  const [sent, result] = turn([...cards, replacement], excluded, draft.text, ['alt'], draft.draft)
-  assert.equal(result.version, 2)
+  const replacement = { ...patch, id: 'alt' }
+  const [sent] = turn([...cards, replacement], excluded, draft.text, ['alt'], draft.draft)
+  assert.deepEqual(contextIds(sent), ['alt'])
   assert.deepEqual(sent.parents, [patch.id])
   assert.equal(sent.omitParent, true)
 })
@@ -143,7 +136,7 @@ test('connecting adds context once and restores excluded parents without reparen
 
 test('discarding a linked draft removes its references and preserves other context', () => {
   const draft = { ...start, id: 'a', draft: ['Claude'], refs: [suite.id] }
-  const plan = { ...start, id: 'b', draft: ['Gemini'] }
+  const plan = { ...start, id: 'b', draft: ['Codex'] }
   const linked = addContext(draft, plan.id)
   assert.deepEqual(contextIds(linked), [suite.id, plan.id])
   assert.deepEqual(discardDraft([suite, linked, plan], plan.id), [suite, draft])

@@ -14,7 +14,7 @@ Connect several inputs to a node that transforms them. Summarize branches into a
 
 Write a property the implementation must maintain. Connect it to an implementation branch and check it again after relevant changes. Show its current status, the evidence, and the change that last broke it.
 
-For Minifeed, try these requirements.
+For a feed reader, try these requirements.
 
 - Random post selection must complete within 100 ms.
 - The reader must work without JavaScript.

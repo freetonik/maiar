@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import process from 'node:process'
 import { promisify } from 'node:util'
+import { localArgs, localProvider } from './local-provider.mjs'
 
 const exec = promisify(execFile)
 
@@ -19,12 +20,13 @@ export async function modelCatalog() {
   const Claude = ['sonnet','opus','haiku','fable'].map(id => ({
     id, name:id[0].toUpperCase()+id.slice(1), efforts:['low','medium','high','xhigh','max'],
   }))
+  const local = localProvider()
   const cache = await readFile(join(home,'models_cache.json'),'utf8').catch(() => '')
   const raw = cache || (await exec('codex',['debug','models','--bundled'],{maxBuffer:8*1024*1024}).catch(() => null))?.stdout
   const Codex = raw ? JSON.parse(raw).models.filter(m => m.visibility === 'list').map(m => ({
     id:m.slug, name:m.display_name, efforts:m.supported_reasoning_levels.map(level => level.effort),
   })) : []
-  return {Codex,Claude}
+  return local ? {Codex,Claude,Local:[{id:local.model,name:local.model,efforts:[]}]} : {Codex,Claude}
 }
 
 export function allowed({method,headers},port) {
@@ -34,6 +36,10 @@ export function allowed({method,headers},port) {
 }
 
 export async function subscription(agent,env = process.env) {
+  if (agent === 'Local') {
+    if (!localProvider(env)) throw new Error('Configure MAIAR_LOCAL_BASE_URL and MAIAR_LOCAL_MODEL to use the Local agent.')
+    return
+  }
   if (!Object.hasOwn(commands,agent)) throw new Error('Unknown agent')
   const codex = agent === 'Codex'
   const login = codex ? 'codex login' : 'claude auth login --claudeai'
@@ -56,12 +62,20 @@ export async function subscription(agent,env = process.env) {
   throw new Error('Use a subscription login. Run ' + login + ' in your terminal.')
 }
 
-export async function runAgent({agent,prompt,cwd,signal,env,catalog,requested = {}}) {
+export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalog,requested = {},readOnly = false}) {
   signal?.throwIfAborted()
-  if (typeof agent !== 'string' || !Object.hasOwn(commands,agent)) throw new Error('Unknown agent')
+  if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Empty prompt')
-  const [bin,...args] = commands[agent]
-  const {model,effort} = requested
+  const local = agent === 'Local' ? localProvider(env) : undefined
+  if (agent === 'Local' && !local) throw new Error('Configure the Local agent before sending.')
+  const codex = agent !== 'Claude'
+  const [bin,...args] = commands[codex ? 'Codex' : 'Claude']
+  if (local) args.push(...localArgs(local))
+  if (readOnly) {
+    if (codex) args[args.indexOf('--sandbox') + 1] = 'read-only'
+    else args[args.indexOf('--tools') + 1] = 'Read,Glob,Grep'
+  }
+  const {model = local?.model,effort} = requested
   const options = catalog?.[agent] ?? []
   const choice = options.find(m => m.id === model)
   if (model) {
@@ -74,11 +88,19 @@ export async function runAgent({agent,prompt,cwd,signal,env,catalog,requested = 
     if (agent === 'Claude') args.push('--effort',effort)
     else args.push('-c','model_reasoning_effort=' + JSON.stringify(effort))
   }
-  if (agent === 'Codex') args.push('-')
+  if (codex) args.push('-')
+  const childEnv = {...env}
+  if (!local) delete childEnv.MAIAR_LOCAL_API_KEY
+  else {
+    delete childEnv.OPENAI_API_KEY
+    delete childEnv.CODEX_API_KEY
+    delete childEnv.ANTHROPIC_API_KEY
+    delete childEnv.ANTHROPIC_AUTH_TOKEN
+  }
   return new Promise((resolve,reject) => {
-    const child = spawn(bin,args,{cwd,env,detached:true})
+    const child = spawn(bin,args,{cwd,env:childEnv,detached:true})
     let output = '', diagnostic = '', actualModel, failure
-    if (agent === 'Codex') {
+    if (codex) {
       child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk })
     } else {
       // Only keep the final top-level assistant model. Tool calls can use other models.
@@ -93,7 +115,7 @@ export async function runAgent({agent,prompt,cwd,signal,env,catalog,requested = 
       })
     }
     createInterface({input:child.stderr}).on('line',line => {
-      if (agent === 'Codex') actualModel ??= line.match(/^model:\s+(\S+)/)?.[1]
+      if (codex) actualModel ??= line.match(/^model:\s+(\S+)/)?.[1]
       diagnostic = (diagnostic + line + '\n').slice(-2000)
     })
     function stop() {
@@ -110,7 +132,7 @@ export async function runAgent({agent,prompt,cwd,signal,env,catalog,requested = 
       if (signal?.aborted) reject(new Error('Stopped'))
       else if (failure) reject(new Error(failure))
       else if (code !== 0 || !output.trim()) reject(new Error(diagnostic.trim() || output.trim() || agent + ' returned no response.'))
-      else resolve({answer:output.trim(),actualModel})
+      else resolve({answer:output.trim(),actualModel:actualModel ?? local?.model})
     })
     child.stdin.on('error',e => { if (e.code !== 'EPIPE') reject(e) })
     child.stdin.end(prompt)

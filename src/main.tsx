@@ -1,28 +1,35 @@
 import { lazy, Suspense, useCallback, useMemo, useState, useRef, useEffect, useLayoutEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Check, ChevronDown, CircleHelp, Columns2, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Layers, Maximize, Minus, Paperclip, Pencil, Plus, RotateCcw, Search, SquareDashedMousePointer, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, CircleHelp, Columns2, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Layers, Maximize, Minus, Paperclip, Pencil, Play, Plus, RotateCcw, Search, SquareDashedMousePointer, Trash2, X } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './styles.css'
-import { addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, sessionEntry, simulate, size, turn, uid, visible, zoomAt,
+import { addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, removeCards, sessionEntry, size, turn, uid, visible, zoomAt,
   type Card, type Group, type Session, type Point, type Project, type Camera } from './graph.ts'
 import { groupLayout, remainingGroups } from './groups.ts'
 import { GroupForm, NodeGroup } from './group-ui.tsx'
-import { proposals, type Tab } from './code.tsx'
 import { FilePicker, FileBar, FilePins } from './history-ui.tsx'
 import { ProjectFiles } from './project-files.tsx'
 import type { History } from './file-history.ts'
 import type { Excerpt } from './diff-context.ts'
 import { DiffContext, ExcerptChip } from './diff-lines.tsx'
-import { Editor, ContextPicker } from './drafts.tsx'
+import { availableAgents, Editor, ContextPicker } from './drafts.tsx'
 import { Header, Tile, Content, FileChip } from './cards.tsx'
 import { LinkPreview, Links, MapView, usePan } from './canvas.tsx'
-import { load, save, read, original, workspace } from './store.ts'
+import { load, save, read, liveRequest, workspace } from './store.ts'
 import { continuation, livePrompt, projectPaths } from './live.ts'
 import { QuoteAction } from './quote.tsx'
+import { CheckoutButton, CheckoutHistory, CheckoutRun, useCheckoutHistory } from './checkpoint-ui.tsx'
+import { checkpointsByNode, historicalContext, type CheckoutStatus } from './checkpoints.ts'
+import { deferred, dependencyError, scheduleDrafts, selectedDrafts, worktreeStatus, worktreePrompt } from './deferred.ts'
+import { Dependencies, WorktreeApply, WorktreeDetails } from './worktree-ui.tsx'
+import type { LiveDiff } from './file-history.ts'
 
 type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | { card: Card; at: Point } | null
-type Modal = 'help' | 'search' | 'context' | 'discard' | 'delete' | { view: Card[]; tab?: Tab; highlight?: Excerpt } | { session: string } | null
+type Modal = 'help' | 'search' | 'context' | 'discard' | { delete: string[] } | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { session: string } | null
   | { group: Group | null } | { files: History[] } | { file: History; pair: [number, number] | [string, string]; highlight?: Excerpt }
+  | { checkout: true; point?: string; compare?: [string,string] }
+  | { apply: Card }
+  | 'dependencies'
 type View = { cam: Camera; selected: string; focus: boolean }
 const CompareView = lazy(() => import('./compare-view.tsx'))
 
@@ -30,7 +37,9 @@ function frame(cards: Card[]) {
   return fit(cards, innerWidth, innerHeight, innerWidth < 700 ? 1 : 1.12)
 }
 
-function ModalWindow({ children, close, anchor, cam }: { children: ReactNode; close: () => void; anchor?: Card; cam: Camera }) {
+function ModalWindow({ children, close, anchor, cam, labelledBy }: {
+  children: ReactNode; close: () => void; anchor?: Card; cam: Camera; labelledBy?: string
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const origin = useRef('')
   const closing = useRef(false)
@@ -72,7 +81,7 @@ function ModalWindow({ children, close, anchor, cam }: { children: ReactNode; cl
     const animation = el.animate([{ transform, opacity }, { transform: origin.current, opacity: 0 }], { duration: 135, easing: 'ease-in', fill: 'forwards' })
     animation.onfinish = close
   }
-  return <dialog ref={dialog} className={anchor ? 'nodeDetail ' + anchor.kind : ''} onCancel={e => { e.preventDefault(); dismiss() }}
+  return <dialog ref={dialog} aria-labelledby={labelledBy} className={anchor ? 'nodeDetail ' + anchor.kind : ''} onCancel={e => { e.preventDefault(); dismiss() }}
     onClick={e => { if (e.target === e.currentTarget) dismiss() }}>
     <div className="window"><button className="close" title="Close" onClick={dismiss}><X size={19}/></button>{children}</div>
   </dialog>
@@ -81,12 +90,15 @@ function ModalWindow({ children, close, anchor, cam }: { children: ReactNode; cl
 function App({ initial }: { initial: Project }) {
   const [project, setProject] = useState(initial)
   const { cards, sessions, groups } = project
+  const sessionCount = sessions.length - 1
+  const latest = useRef(project)
+  useLayoutEffect(() => { latest.current = project },[project])
   const [session, switchSession] = useState<Session>(() => {
     const id = new URLSearchParams(location.search).get('session')
-    return sessions.find(s => s.id === id && s.root) ?? overview
+    return sessions.find(s => s.id === id && s.root) ?? sessions[0]
   })
   const views = useRef(new Map<string, View>())
-  const entry = cards.find(c => c.id === (session.root ?? 'pending')) ?? cards[cards.length - 1]
+  const entry = cards.find(c => c.id === session.root) ?? cards[cards.length - 1]
   function initialView(target: Session, start?: Card) {
     const nodes = innerWidth < 700 && start ? [start] : sessionEntry(cards, target, innerWidth < 700)
     if (!groups?.length) return frame(nodes)
@@ -103,10 +115,22 @@ function App({ initial }: { initial: Project }) {
   }, [])
   const [cam, setCam] = useState(() => initialView(session,entry))
   const runs = useRef(new Map<string,AbortController>())
+  const checkout = useCheckoutHistory()
+  const { status, refresh, settle } = checkout
+  const running = cards.some(c => !c.worktree && busy(c)) || checkout.settling > 0
+  const linkedCheckpoints = useMemo(() => {
+    const linked = checkpointsByNode(status?.checkpoints ?? [])
+    for (const card of cards) if (card.checkpoints && !linked.has(card.id)) linked.set(card.id,card.checkpoints)
+    return linked
+  }, [status?.checkpoints, cards])
+  const checkoutState = running ? 'Working' : checkout.loading ? 'Checking…' : checkout.error ? 'Unavailable'
+    : !status?.current ? 'No checkpoints' : status.dirty ? 'Local edits' : 'Current checkout'
+  const currentCheckpoint = checkoutState === 'Current checkout' ? status?.current : undefined
   const [focus, setFocus] = useState(false)
   const [trail, setTrail] = useState<{ file: History; cam: Camera; selection: string[] }>()
   const [menu, setMenu] = useState<Menu>(null)
   const [modal, setModal] = useState<Modal>(null)
+  const [launching, setLaunching] = useState(false)
   const [query, search] = useState('')
   const [error, fail] = useState('')
   const [dropping, dragOver] = useState(false)
@@ -122,7 +146,8 @@ function App({ initial }: { initial: Project }) {
   const root = session.root ? byId.get(session.root) : undefined
   const promptRoot = root && !hidden.has(root.id) ? root : undefined
   const grouped = useMemo(() => new Set(groups?.flatMap(g => g.members)),[groups])
-  const canGroup = multi && selection.every(id => !grouped.has(id))
+  const canGroup = multi && selection.every(id => !grouped.has(id) && !byId.get(id)?.draft)
+  const canRun = selection.length > 0 && selection.every(id => deferred(byId.get(id)))
   const editing = current?.draft ? current : undefined
   const diffContext = current?.excerpt && !current.omitParent
   const inputs = editing ? contextIds(editing) : []
@@ -133,8 +158,9 @@ function App({ initial }: { initial: Project }) {
   const path = useMemo(() => {
     if (matches) return new Set(matches.map(c => c.id))
     if (!focus || !current) return null
-    const ids = related(cards,selection,true)
-    for (const id of related(cards,selection)) ids.add(id)
+    const graph = cards.map(c => c.dependencies?.length ? {...c,parents:[...c.parents,...c.dependencies]} : c)
+    const ids = related(graph,selection,true)
+    for (const id of related(graph,selection)) ids.add(id)
     for (const id of ids) byId.get(id)?.refs?.forEach(ref => ids.add(ref))
     for (const [id,group] of hidden) if (ids.has(id)) ids.add(group.id)
     return ids
@@ -179,6 +205,7 @@ function App({ initial }: { initial: Project }) {
     if (level === 'full' && editing) document.getElementById('draft-' + editing.id)?.focus({ preventScroll: true })
   }, [editing?.id, level])
   function changeSession(target: Session, goTo?: Card) {
+    if (target === overview) target = sessions[0]
     views.current.set(session.id, { cam: trail?.cam ?? cam, selected: trail?.selection[0] ?? selected, focus })
     setTrail(undefined)
     const last = views.current.get(target.id)
@@ -191,7 +218,7 @@ function App({ initial }: { initial: Project }) {
     setCam(last?.cam ?? initialView(target))
     if (goTo) {
       reveal(goTo)
-      if (target === overview && innerWidth >= 700) {
+      if (target.id === overview.id && innerWidth >= 700) {
         setCam(frame(cards.filter(c => c === goTo || goTo.parents.includes(c.id))))
       }
     }
@@ -209,14 +236,65 @@ function App({ initial }: { initial: Project }) {
   function update(id: string, changes: Partial<Card>) {
     setProject(p => ({ ...p, cards: p.cards.map(c => c.id === id ? { ...c, ...changes } : c) }))
   }
+  async function runSelected() {
+    if (launching || !canRun) return
+    setLaunching(true)
+    setMenu(null)
+    fail('')
+    try {
+      const prepared = selectedDrafts(cards,selection)
+      let base = prepared.base
+      if (!base) {
+        const {current} = await liveRequest<CheckoutStatus>('/checkpoint')
+        if (!current) throw new Error('Maiar could not save a starting checkpoint.')
+        base = current
+        void refresh()
+      }
+      const current = latest.current
+      const {ordered,base:linked} = selectedDrafts(current.cards,selection)
+      if (linked !== prepared.base) throw new Error('The prerequisites changed. Review the selected drafts and run them again.')
+      const next = scheduleDrafts(current.cards,ordered,base)
+      const sessions = current.sessions.map(s => {
+        const first = ordered.find(card => card.session === s.id)
+        return s.id !== overview.id && !s.root && first ? {...s,root:first.id} : s
+      })
+      setProject({...current,cards:next,sessions})
+      switchSession(s => sessions.find(saved => saved.id === s.id) ?? s)
+    } catch (e) { fail(String(e)) }
+    finally { setLaunching(false) }
+  }
+  async function runIsolated(card: Card) {
+    const controller = new AbortController()
+    const spec = card.worktree!
+    runs.current.set(card.id,controller)
+    update(card.id,{run:'Running',text:'Working in a separate Git worktree…'})
+    try {
+      const {answer,error,files,actualModel,path,revision} = await liveRequest<{
+        answer?:string; error?:string; files?:LiveDiff[]; actualModel?:string; path?:string; revision?:string
+      }>('/isolated',{
+        node:card.id,base:spec.base,inputs:spec.inputs,readOnly:spec.readOnly,agent:card.agent,
+        requested:card.requested,prompt:worktreePrompt(card,byId),
+      },controller.signal)
+      update(card.id,{run:error ? 'Failed' : 'Complete',text:error ?? answer ?? '',time:now(),actualModel,changes:files,
+        worktree:{...spec,path,revision}})
+    } catch (e) {
+      update(card.id,controller.signal.aborted ? {run:'Stopped',text:'Stopped by you.'} : {run:'Failed',text:String(e)})
+    } finally { runs.current.delete(card.id) }
+  }
+  useEffect(() => {
+    for (const card of cards) {
+      if (card.worktree && !runs.current.has(card.id) && worktreeStatus(card,byId) === 'Ready') void runIsolated(card)
+    }
+  },[cards,byId])
   function branch(parent?: Card, refs: string[] = parent === current ? selection.slice(1) : [], excerpt?: Excerpt, quote?: string) {
     setTrail(undefined)
     const draft: Card = {
       id: uid(), kind: 'prompt', title: quote?.trim().slice(0,40) || 'Untitled prompt', time: now(),
       text: quote ? quotedText(quote) : '', omitParent: !!quote,
-      ...(workspace ? continuation(cards, parent) : { draft: ['Claude'] as const }),
+      ...continuation(cards, parent, availableAgents), runNow:false,
       parents: parent && !parent.draft ? [parent.id] : [], refs: refs.filter(id => id !== parent?.id), session: session.id, x: 0, y: 0, excerpt,
     }
+    if (deferred(draft)) draft.draft = draft.draft?.slice(0,1)
     const { w, h } = size(draft)
     draft.x = parent ? parent.x + size(parent).w + 72 : editing?.x ?? (innerWidth/2 - cam.x)/cam.zoom - w/2
     draft.y = parent ? parent.y + (size(parent).h - h)/2 : editing?.y ?? (innerHeight/2 - cam.y)/cam.zoom - h/2
@@ -247,22 +325,31 @@ function App({ initial }: { initial: Project }) {
     if (!id) { setModal('context'); return }
     setProject(p => ({ ...p, cards: p.cards.map(c => c.id === draft.id && c.draft ? addContext(c, id) : c) }))
   }
+  function connectOnCanvas(draft: Card, id?: string) {
+    if (!deferred(draft)) return connect(draft,id)
+    if (!id) { setModal('dependencies'); return }
+    const inputs = draft.dependencies ?? []
+    if (inputs.includes(id)) return
+    const error = dependencyError(draft,id,byId)
+    if (error) fail(error)
+    else update(draft.id,{dependencies:[...inputs,id]})
+  }
   function toggleContext(draft: Card, id: string) {
     if (!contextIds(draft).includes(id)) connect(draft, id)
     else if (draft.parents.includes(id)) update(draft.id, { omitParent: true })
     else update(draft.id, { refs: draft.refs?.filter(ref => ref !== id) })
     setMenu(null)
   }
-  // Removes the node, everything downstream of it, and any context links pointing at them.
-  function removeNode(id: string) {
-    const doomed = related(cards, id)
+  function confirmDeletion(ids: string[]) {
+    setMenu(null)
+    setModal({delete:ids})
+  }
+  function removeNodes(ids: string[], doomed: Set<string>) {
     for (const gone of doomed) runs.current.get(gone)?.abort()
-    const parent = byId.get(id)?.parents.find(p => !doomed.has(p))
-    const kept = cards.filter(c => !doomed.has(c.id)).map(c => c.refs?.some(ref => doomed.has(ref))
-      ? { ...c, refs: c.refs.filter(ref => !doomed.has(ref)) } : c)
+    const parent = ids.length === 1 ? byId.get(ids[0])?.parents.find(p => !doomed.has(p)) : undefined
     const updated = sessions.map(s => s.root && doomed.has(s.root) ? { ...s, root: undefined } : s)
     setTrail(undefined)
-    setProject({ cards: kept, sessions: updated, groups:remainingGroups(groups,doomed) })
+    setProject(p => ({ cards:removeCards(p.cards,doomed), sessions:updated, groups:remainingGroups(p.groups,doomed) }))
     switchSession(updated.find(s => s.id === session.id) ?? overview)
     select(parent && !hidden.has(parent) ? parent : '')
     setModal(null)
@@ -274,49 +361,44 @@ function App({ initial }: { initial: Project }) {
     try {
       const response = await fetch('/agent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agent: card.agent, prompt, project: workspace?.cwd, requested: card.requested }), signal: controller.signal,
+        body: JSON.stringify({ agent: card.agent, prompt, project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
       update(card.id, { run: 'Running', text: 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel } = await response.json()
+      const { answer, error, warning, files, actualModel, before, after } = await response.json()
       update(card.id, { run: error ? 'Failed' : 'Complete', text: [error || answer,warning].filter(Boolean).join('\n\n'),
-        changes: files, actualModel, time: now() })
+        changes: files, actualModel, time: now(), checkpoints:before || after ? {before,after} : undefined })
     } catch (e) {
       update(card.id, controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
         { run: 'Failed', text: String(e) })
     } finally {
       runs.current.delete(card.id)
+      if (controller.signal.aborted) void settle(card.id)
+      else void refresh()
     }
   }
   function send(draft: Card) {
     const text = draft.text.trim()
-    if (!text || !draft.draft) return
+    if (!text || !draft.draft || deferred(draft)) return
     let request = ''
-    try { if (workspace) request = livePrompt(draft, byId) }
+    try { request = livePrompt(draft, byId) }
     catch (e) { fail(String(e)); return }
-    const [prompt, ...results] = turn(cards, draft, text, draft.refs ?? [], draft.draft, undefined, !!workspace)
+    const [prompt, ...results] = turn(cards, draft, text, draft.refs ?? [], draft.draft)
     const next = [...cards.map(c => c === draft ? prompt : c), ...results]
     const updated = sessions.map(s => s.id === draft.session && !s.root && s.id !== overview.id ? { ...s, root: prompt.id } : s)
     if (session.id === draft.session) switchSession(updated.find(s => s.id === session.id)!)
     setProject({ ...project, cards: next, sessions: updated })
-    if (workspace) for (const result of results) void run(result, request)
+    for (const result of results) void run(result, request)
     select(results[0].id)
     const view = frame([prompt, ...results])
     setCam(innerWidth < 700 ? frame([results[0]]) : detailLevel(view.zoom) === 'full' ? view : frame(results))
     setMenu(null)
   }
   function retry(card: Card) {
-    if (!card.agent) return
+    if (!card.agent || !card.run) return
     const parent = byId.get(card.parents[0])!
-    let result: Card
-    if (workspace && card.run) {
-      const [,reply] = turn(cards, parent, parent.text, parent.refs ?? [], [card.agent], undefined, true)
-      result = reply
-      void run(result, livePrompt(parent,byId))
-    } else {
-      if (card.agent === 'Codex') return
-      result = simulate(cards, parent, card.agent, card)
-    }
+    const [,result] = turn(cards, parent, parent.text, parent.refs ?? [], [card.agent])
+    void run(result, livePrompt(parent,byId))
     setProject({ ...project, cards: [...cards, result] })
     setMenu(null)
     if (card.id === session.root) changeSession(overview)
@@ -366,7 +448,7 @@ function App({ initial }: { initial: Project }) {
   }
   async function files(card?: Card, position?: number) {
     const { fileHistories } = await import('./file-history.ts')
-    const list = fileHistories(cards, proposals)
+    const list = fileHistories(cards)
     if (card) {
       const file = list.find(f => f.steps.some(s => s.id === card.id && s.index === position))!
       follow(file, file.steps.findIndex(s => s.id === card.id))
@@ -382,10 +464,10 @@ function App({ initial }: { initial: Project }) {
       setMenu(null)
       if (part.pair) {
         const { fileHistories } = await import('./file-history.ts')
-        const file = fileHistories(cards, proposals).find(f => f.steps.some(s => s.id === part.node && s.index === part.index))!
+        const file = fileHistories(cards).find(f => f.steps.some(s => s.id === part.node && s.index === part.index))!
         setModal({ file, pair: part.pair, highlight: part })
       } else {
-        setModal({ view: [byId.get(part.node)!], tab: { mode: 'Diff', index: part.index }, highlight: part })
+        setModal({ view: [byId.get(part.node)!], fileIndex: part.index, highlight: part })
       }
     },
   }), [cards,session,modal,selection])
@@ -400,11 +482,11 @@ function App({ initial }: { initial: Project }) {
     jump: (i: number) => show(matches[i]),
     compare: (a: number, b: number) => setModal({ file: trail.file, pair: [a,b] }),
   }
-  const { connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect, selection,
+  const { connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect:connectOnCanvas, selection,
     move: (origins, delta) => setProject(p => ({ ...p, cards: moveCards(p.cards, origins, delta) })),
     selectArea: trail ? undefined : ids => {
       if (!ids.length) return
-      setSelection(prev => [...new Set([...(editing ? [] : prev), ...ids])])
+      setSelection(prev => [...new Set([...(editing && !deferred(editing) ? [] : prev), ...ids])])
       setSelecting(true)
     }, select(id, additive) {
     if (matches && navigation) {
@@ -413,16 +495,16 @@ function App({ initial }: { initial: Project }) {
       else if (i !== -1) select(id)
       return
     }
-    if (id && (additive || selecting) && !byId.get(id)?.draft) {
-      setSelection(ids => editing ? [id] : ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])
+    if (id && (additive || selecting) && (!byId.get(id)?.draft || deferred(byId.get(id)))) {
+      setSelection(ids => editing && !deferred(editing) ? [id] : ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])
     } else if (id || !focus) select(id)
     setMenu(null)
   } })
-  const open = useCallback((card: Card, tab?: Tab) => {
+  const open = useCallback((card: Card, fileIndex?: number) => {
     const step = trail?.file.steps.find(s => s.id === card.id)
     if (step) select(card.id)
     setMenu(null)
-    setModal({ view: [card], tab: step ? { mode: 'Diff', index: step.index } : tab })
+    setModal({ view: [card], fileIndex: step?.index ?? fileIndex })
   }, [trail, select])
   function preview(card: Card) {
     if (!card.draft) open(card)
@@ -435,6 +517,11 @@ function App({ initial }: { initial: Project }) {
     else open(card)
   }, [show, open, trail])
   const actions = useCallback((card: Card, at: Point) => setMenu({ card, at }), [])
+  const openCheckpoints = useCallback((point?: string, compare?: [string,string]) => {
+    setMenu(null)
+    setModal({checkout:true,point,compare})
+    void refresh()
+  }, [refresh])
   function toggle(key: Menu) { setMenu(key === menu ? null : key) }
   function toggleFocus() {
     if (!current) select(shown.at(-1)?.id ?? '')
@@ -483,20 +570,29 @@ function App({ initial }: { initial: Project }) {
     order={multi || selecting ? selection.indexOf(c.id) + 1 : 0}
     target={targetId === c.id && selected !== c.id}
     included={inputs.includes(c.id)} dim={!!path && !path.has(c.id) && targetId !== c.id} inspect={inspect} expand={open} menu={actions}
-    context={c.draft ? () => { select(c.id); setModal('context') } : undefined}
-    stop={busy(c) ? () => runs.current.get(c.id)?.abort() : undefined}
+    checkpoint={linkedCheckpoints.get(c.id)?.after ?? linkedCheckpoints.get(c.id)?.before}
+    displayRun={c.worktree ? worktreeStatus(c,byId) : deferred(c) ? 'Deferred' : undefined}
+    atCheckout={!!currentCheckpoint && linkedCheckpoints.get(c.id)?.after === currentCheckpoint} openCheckpoints={openCheckpoints}
+    context={c.draft ? () => { select(c.id); setModal(deferred(c) ? 'dependencies' : 'context') } : undefined}
+    stop={busy(c) ? () => {
+      runs.current.get(c.id)?.abort()
+      if (c.worktree) update(c.id,{run:'Stopped',text:'Stopped by you.'})
+    } : undefined}
     branch={!anchor && current === c && !c.draft && !busy(c) ? () => branch(c) : undefined}>
     {c.draft && level === 'full' ? <Editor card={c} byId={byId} picking={editing === c && menu === 'agents'}
       activate={() => select(c.id)} update={changes => update(c.id, changes)} preview={preview}
+      historical={historicalContext(c,linkedCheckpoints,status)} openCheckpoints={openCheckpoints}
+      dependencies={() => { select(c.id); setModal('dependencies') }}
       toggle={id => toggleContext(c, id)} context={() => setModal('context')} upload={() => picker.current?.click()} tree={() => toggle('tree')}
       pick={() => { select(c.id); toggle('agents') }} send={() => send(c)} discard={() => setModal('discard')}/> : null}
-  </Tile>), [shown, selection, selecting, level, path, menu, session, targetId, open, anchor])
+  </Tile>), [shown, selection, selecting, level, path, menu, session, sessions, targetId, open, anchor, linkedCheckpoints, status, currentCheckpoint, openCheckpoints])
 
   const action = typeof menu === 'object' && menu?.card
-  const downstream = modal === 'delete' ? related(cards,selected).size - 1 : 0
-  const peers = action && (action.run || action.agent !== 'Codex') && alternatives(cards, action)
-  const proposal = current?.kind === 'patch' ? current : cards.find(c => c.kind === 'patch' && c.parents.includes(selected))
-  const patches = proposal ? alternatives(cards, proposal) : []
+  const actionTargets = action && (selection.includes(action.id) ? selection : [action.id])
+  const deleteTargets = modal && typeof modal === 'object' && 'delete' in modal ? modal.delete : []
+  const doomed = deleteTargets.length ? related(cards,deleteTargets) : new Set<string>()
+  const downstream = doomed.size - deleteTargets.length
+  const peers = action && alternatives(cards, action)
   return <DiffContext.Provider value={diffActions}><main className={trail ? 'tracing' : ''} onPointerDown={e => { if (!(e.target as Element).closest('.popup,.trigger')) setMenu(null) }}
     onDragOver={e => { e.preventDefault(); dragOver(e.dataTransfer.types.includes('Files')) }} onDragLeave={e => { if (!e.relatedTarget) dragOver(false) }}
     onDrop={e => {
@@ -504,7 +600,7 @@ function App({ initial }: { initial: Project }) {
       dragOver(false)
       const target = byId.get((e.target as HTMLElement).closest('article')?.dataset.card ?? '')
       const path = e.dataTransfer.getData('application/x-maiar-file')
-      if (workspace && path) attachProject([path],target ?? editing)
+      if (path) attachProject([path],target ?? editing)
       else importFiles(Array.from(e.dataTransfer.files), { x: e.clientX, y: e.clientY }, target)
     }}>
     <div {...pan} style={{ backgroundPosition: cam.x + 'px ' + cam.y + 'px', backgroundSize: (24 * cam.zoom < 12 ? 24 : 24 * cam.zoom) + 'px ' + (24 * cam.zoom < 12 ? 24 : 24 * cam.zoom) + 'px' }}>
@@ -521,10 +617,7 @@ function App({ initial }: { initial: Project }) {
         const c = byId.get(s.root!)!
         const header = frames.some(f => !f.group.collapsed && f.rect.y === c.y && f.group.members.includes(c.id))
         return <button key={s.id} className={'landmark' + (path && !path.has(c.id) ? ' dim' : '')}
-          style={{ left: cam.x + c.x * cam.zoom, top: cam.y + c.y * cam.zoom +
-              (miniature && c.id === 'baseline-prompt' ? size(c).h * cam.zoom + 5 : -31 - (header ? 50*cam.zoom : 0)),
-            transform: miniature && c.id === 'mf-issues' ? 'translateX(-55%)' :
-              miniature && c.id === 'implement-prompt' ? 'translateX(calc(-100% + ' + size(c).w * cam.zoom + 'px))' : undefined }}
+          style={{ left: cam.x + c.x * cam.zoom, top: cam.y + c.y * cam.zoom - 31 - (header ? 50*cam.zoom : 0) }}
           onClick={() => changeSession(s)}><GitBranch size={13}/>{s.name}</button>
       })}
       {connection && <LinkPreview connection={connection} cam={cam} target={targetId ? byId.get(targetId) : undefined}/>}
@@ -534,38 +627,29 @@ function App({ initial }: { initial: Project }) {
       <svg className="brand" width="29" height="26" viewBox="0 0 30 26" aria-label="Maiar">
         <path fill="currentColor" d="M0 22 8 4h6L6 22zm9 0 8-18h6l-8 18zm9 0 6.5-14L30 22h-6l-1-3-1.4 3z"/>
       </svg>
-      <strong title={workspace?.cwd}>{workspace?.name ?? (session.id === 'minifeed' ? 'Maiar' : 'Atlas SDK')}</strong><span className="slash">/</span>
+      <strong title={workspace.cwd}>{workspace.name}</strong><span className="slash">/</span>
       <button className="trigger" onClick={() => toggle('sessions')}><Layers size={16}/><span>{session.name}</span><ChevronDown size={14}/></button>
       {menu === 'sessions' && <div className="popup below">
-        <label>{sessions.length-1} sessions · {cards.length} nodes</label>
+        <label>{sessionCount} {sessionCount === 1 ? 'session' : 'sessions'} · {cards.length} nodes</label>
         {sessions.map(s => <button key={s.id} onClick={() => changeSession(s)}><Layers/>{s.name}{s.id === session.id && <Check className="end"/>}</button>)}
         <hr/>
         {current && !editing && <button onClick={() => setModal({ session: selected })}><GitBranch/>Start from selection</button>}
         <button onClick={() => setModal({ session: '' })}><Plus/>New blank session</button>
-        {!workspace && <><hr/><a href={original ? '/' : '/?project=original'}>{original ? 'Open release sample' : 'Open original canvas'}</a></>}
       </div>}
     </div>
+    <CheckoutButton state={checkoutState} open={() => openCheckpoints()}/>
     {miniature && !root && <div className="overviewCount">
-      {path ? path.size + ' of ' + cards.length + ' nodes in focus' : cards.length + ' nodes · ' + (sessions.length - 1) + ' sessions'}
+      {path ? path.size + ' of ' + cards.length + ' nodes in focus' : cards.length + ' nodes · ' +
+        sessionCount + (sessionCount === 1 ? ' session' : ' sessions')}
     </div>}
-    {workspace && <div className="workspace panel row" title={workspace.cwd}><span/>Live · Direct edits <code>{workspace.cwd}</code></div>}
     {root && <button className="context panel" onClick={() => changeSession(overview, root)}><ArrowLeft size={15}/>See in project</button>}
-    {!trail && session.id === 'minifeed' && <div className="replay panel row">
-      <span>Codex summaries · UTC</span>
-      {shown.filter(c => !c.parents.length && c.id.startsWith('mf-')).map(c =>
-        <button key={c.id} onClick={() => { select(c.id); setCam(frame(sessionEntry(cards, { ...session, root: c.id }, innerWidth < 700))) }}>
-          {c.time.slice(0, 6)} · {c.title}
-        </button>)}
-    </div>}
-    {!layout.some(c => c.kind !== 'resource') && <div className="empty">{workspace ? <>
-      <h2>Explore {workspace.name}</h2><p>Codex and Claude Code edit files in this checkout.</p>
+    {!layout.some(c => c.kind !== 'resource') && <div className="empty">
+      <h2>Explore {workspace.name}</h2><p>Send a prompt, or connect drafts and run them in separate worktrees.</p>
       <button className="primary" onClick={newPrompt}><Plus size={16}/>New prompt</button>
-    </> : <><h2>{session.name}</h2>Create a prompt to start planning.</>}</div>}
+    </div>}
     <div className="options panel row">
-      {workspace && <button className={'trigger' + (menu === 'tree' ? ' active' : '')} title="Project files" onClick={() => toggle('tree')}><FolderTree/><span>Files</span></button>}
-      <button title="File history" className={trail ? 'active' : ''} onClick={() => files()}><FileCode2/><span>{workspace ? 'History' : 'Files'}</span></button><i/>
-      {patches.length > 1 && <><button title="Compare implementations" onClick={() => setModal({ view: patches })}>
-        <Columns2/><span>Compare {patches.length} patches</span></button><i/></>}
+      <button className={'trigger' + (menu === 'tree' ? ' active' : '')} title="Project files" onClick={() => toggle('tree')}><FolderTree/><span>Files</span></button>
+      <button title="File history" className={trail ? 'active' : ''} onClick={() => files()}><FileCode2/><span>History</span></button><i/>
       <button title="Search canvas (⌘ K)" onClick={() => { search(''); setModal('search') }}><Search/></button><i/>
       <button title="Focus on path (F)" disabled={!shown.length || !!trail} className={focus ? 'active' : ''} onClick={toggleFocus}><Focus/><span>{focus ? 'Exit focus' : 'Focus'}</span></button>
       <i/><button title="Canvas guide (?)" onClick={() => setModal('help')}><CircleHelp/></button>
@@ -586,14 +670,18 @@ function App({ initial }: { initial: Project }) {
         onClick={() => { select(''); setSelecting(!selecting && !multi) }}>
         {multi || selecting ? <><X size={15}/>{selection.length} selected</> : <SquareDashedMousePointer size={18}/>}
       </button>
-      {multi && <button className="groupSelection" disabled={!canGroup}
+      {canRun && <button className="primary" disabled={launching} onClick={() => void runSelected()}><Play size={16}/>Run</button>}
+      {multi && !canRun && <button className="groupSelection" disabled={!canGroup}
         title={canGroup ? 'Group selected nodes (⌘ G)' : 'Ungroup existing members before creating another group'}
         onClick={() => setModal({group:null})}>
         <Layers size={16}/>Group</button>}
+      {multi && <button title="Delete selected nodes" aria-label="Delete selected nodes" onClick={() => confirmDeletion(selection)}>
+        <Trash2 size={16}/></button>}
       <button className="create" title="New prompt (/)" onClick={newPrompt}><Plus size={18}/>New prompt<kbd>/</kbd></button>
       {(multi || selecting || editing || current?.refs?.length || diffContext) ? <div className="edgeKey row">
         <span/> {multi || selecting ? '1 · Continue' : 'Continuation'} <span/> Context
         {diffContext && <><span className="diffKey"/> Diff lines</>}
+        {(canRun || current?.dependencies?.length) ? <><span className="dependencyKey"/> Dependency</> : null}
       </div> : null}
       {!!drafts.length && <><i/><button className="trigger" onClick={() => toggle('drafts')}><Pencil size={15}/>Drafts · {drafts.length}<ChevronDown size={14}/></button></>}
       {menu === 'drafts' && <div className="popup draftList">
@@ -605,27 +693,36 @@ function App({ initial }: { initial: Project }) {
       <button onClick={() => open(action)}><Expand/>Open node</button>
       <button onClick={() => branch(action)}><GitBranch/>Branch from here</button>
       <button onClick={() => { select(action.id); setFocus(true); setMenu(null) }}><Focus/>Focus path</button>
-      {action.agent && (action.run ? !busy(action) : action.agent !== 'Codex') &&
-        <button onClick={() => retry(action)}><RotateCcw/>{action.run ? 'Run again with ' + action.agent : 'Generate alternative'}</button>}
+      {action.agent && action.run && !action.worktree && !busy(action) &&
+        <button onClick={() => retry(action)}><RotateCcw/>Run again with {action.agent}</button>}
       {peers && peers.length > 1 && <button onClick={() => { setMenu(null); setModal({ view: peers }) }}><Columns2/>Compare alternatives</button>}
       <button onClick={() => editing ? toggleContext(editing, action.id) : branch(current === action ? action : current ?? promptRoot, current === action ? [] : [action.id])}>
         <Paperclip/>{editing ? inputs.includes(action.id) ? 'Remove from context' : 'Add to context' : 'Attach to prompt'}</button>
       <hr/><button onClick={() => setModal({ session: action.id })}><Layers/>Start session here</button>
-      <button onClick={() => { select(action.id); setMenu(null); setModal('delete') }}><Trash2/>Delete node</button>
+      {actionTargets && <button onClick={() => confirmDeletion(actionTargets)}>
+        <Trash2/>{actionTargets.length > 1 ? 'Delete ' + actionTargets.length + ' nodes' : 'Delete node'}</button>}
     </div>}
-    {modal && <ModalWindow key={anchor?.id} anchor={anchor} cam={cam} close={() => { setModal(null); setMenu(null) }}>
-      {modal === 'context' ? <ContextPicker draft={editing!} cards={cards} toggle={id => toggleContext(editing!, id)} close={() => setModal(null)}/>
-      : modal === 'delete' ? current && <div className="guide"><h2>Delete this node?</h2>
-        <p>{current.title}</p>
+    {modal && <ModalWindow key={anchor?.id} anchor={anchor} cam={cam}
+      labelledBy={typeof modal === 'object' ? 'checkout' in modal ? 'checkpoint-heading' : 'apply' in modal ? 'apply-heading'
+        : 'delete' in modal ? 'delete-heading' : undefined : undefined}
+      close={() => { setModal(null); setMenu(null) }}>
+      {modal === 'dependencies' ? editing && <Dependencies card={editing} cards={cards} close={() => setModal(null)}
+        toggle={id => editing.dependencies?.includes(id) ? update(editing.id,{dependencies:editing.dependencies.filter(dep => dep !== id)}) : connectOnCanvas(editing,id)}/>
+      : modal === 'context' ? <ContextPicker draft={editing!} cards={cards} toggle={id => toggleContext(editing!, id)} close={() => setModal(null)}/>
+      : typeof modal === 'object' && 'delete' in modal ? <div className="guide">
+        <h2 id="delete-heading">{deleteTargets.length > 1 ? 'Delete ' + deleteTargets.length + ' selected nodes?' : 'Delete this node?'}</h2>
+        {deleteTargets.length === 1 && <p>{byId.get(deleteTargets[0])?.title}</p>}
         {downstream > 0 && <p>This also deletes {downstream} downstream {downstream === 1 ? 'node' : 'nodes'}.</p>}
-        {cards.some(c => c.refs?.includes(current.id)) && <p>This also removes its context links from other nodes.</p>}
+        {cards.some(c => !doomed.has(c.id) && c.refs?.some(id => doomed.has(id))) && <p>Links from other nodes to this context will be removed.</p>}
+        {cards.some(c => doomed.has(c.id) && busy(c)) && <p>Deleting these nodes also stops their active runs.</p>}
         <div className="row">
-          <button className="secondary" onClick={() => setModal(null)}>Keep node</button>
-          <button className="primary end" onClick={() => removeNode(current.id)}>Delete node</button>
+          <button className="secondary" autoFocus onClick={() => setModal(null)}>Cancel</button>
+          <button className="primary end" onClick={() => removeNodes(deleteTargets,doomed)}>{deleteTargets.length > 1 ? 'Delete nodes' : 'Delete node'}</button>
         </div></div>
       : modal === 'discard' ? <div className="guide"><h2>Discard this draft?</h2>
         <p>{editing!.title}</p>
         {cards.some(c => c.refs?.includes(selected)) && <p>This also removes its context links from other nodes.</p>}
+        {cards.some(c => c.dependencies?.includes(selected)) && <p>This removes the draft as a prerequisite for other steps.</p>}
         <div className="row">
           <button className="secondary" onClick={() => setModal(null)}>Keep draft</button>
           <button className="primary end" onClick={() => {
@@ -636,32 +733,32 @@ function App({ initial }: { initial: Project }) {
         </div></div>
       : modal === 'help' ? <div className="guide">
         <h2>Working in Maiar</h2>
-        {workspace ? <p>Live agents use your CLI accounts in {workspace.cwd}. Each request sends the prompt and selected context to each chosen provider. Agents edit this checkout directly. Each run starts fresh. Multiple agents run in sequence.</p> :
-          <p>This prototype simulates Claude, Gemini and GPT-5. Ask for a plan, implementation, review or test run for the Atlas SDK feature. Tests run on the bundled code. Agents never execute or analyze dropped files. Files and changes stay in this browser.</p>}
-        <p><b>At low zoom</b>, click a session name to enter it. Double-click a node to zoom in. Press 0 to see the whole canvas.</p>
-        <p><b>Shift + drag</b> on the background to select an area. Click nodes to add or remove them. Shift-click also toggles a node. Drag any selected node to move the group. Press / to start a prompt. A solid line continues from the first node. Dashed lines add context.</p>
+        <p>Live agents use your CLI accounts in {workspace.cwd}. Each request sends the prompt and selected context to each chosen provider. Agents edit this checkout directly. Each run starts fresh. Multiple agents run in sequence.</p>
+        <p><b>Double-click</b> a node to zoom in or read it. Press 0 to see the whole canvas.</p>
+        <p><b>Shift + drag</b> on the background to select an area. Shift-click to add or remove a node. A solid line shows continuation. Dashed lines show context.</p>
+        <p>Drag any selected node to move the group. Press / to start a prompt.</p>
         <p>Choose <b>Group</b> to name and collapse selected nodes. Drag the group by its name. Use the arrow to expand or collapse it. Use the pencil to rename or ungroup it.</p>
         <p>Select text in a node and choose <b>Quote in prompt</b>. Edit the quote or type below it. Only the quote is copied.</p>
-        {!workspace && <p>Multiple topics or numbered tasks produce separate simulated results. Click the result count in the draft to combine them. Use Drafts to return to an unsent prompt.</p>}
         <p><b>Diff</b> opens the changes for that node. Use the file picker or arrows to browse the patch.</p>
-        {workspace && <p>Diff shows Git text files up to 1 MiB. It includes other edits made during the run. Stopping a run leaves its edits on disk.</p>}
+        <p>Diff shows Git text files up to 1 MiB. It includes other edits made during the run. Stopping a run leaves its edits on disk.</p>
         <p>Select text in a diff or Shift-click line numbers. Choose <b>Prompt from selection</b>. Click the file and line numbers on the prompt to reopen the selection.</p>
-        {workspace && <p><b>Files</b> opens the checkout tree. Drag a file onto a node or select several to attach as one group. The agent receives only the paths and can read the files in the checkout.</p>}
-        <p><b>{workspace ? 'History' : 'Files'}</b> highlights all nodes that changed a file. Click a numbered pin to visit a change. Shift-click another to compare. Press Esc to return.</p>
+        <p><b>Files</b> opens the checkout tree. Drag a file onto a node or select several to attach as one group. The agent receives only the paths and can read the files in the checkout.</p>
+        <p><b>History</b> highlights all nodes that changed a file. Click a numbered pin to visit a change. Shift-click another to compare. Press Esc to return.</p>
+        <p><b>Checkpoints</b> shows the checkout before and after each run. Save local edits, compare two checkpoints, or open a separate Terminal worktree.</p>
+        <p>Uncheck <b>Run now</b> to keep a draft for later. Drag its teal port to a prerequisite draft. Select the deferred drafts and click <b>Run</b> to start them in worktrees.</p>
         <p><b>Drag the blue link</b> from a draft to any other node to add context. Hold at the edge to pan. Press Esc to cancel. Click Context to search or review inputs.</p>
         <p>Use × on a context chip to remove the input. Removing a parent keeps the branch link. Use + in the agent picker to run agents together.</p>
         <p><b>Enter</b> sends the draft. Shift + Enter adds a line. Unsent drafts stay in this browser.</p>
         <p>Drag the right edge to resize a draft. Double-click the edge to restore its default width.</p>
-        {workspace && <p>Open the agent picker to set a model and reasoning effort for each agent. Continuations and retries reuse your choices. Leave either on Default to use the CLI setting.</p>}
-        <p><b>Double-click</b> a card to read it. Use its ••• menu to generate and compare alternatives or start a session there.</p>
+        <p>Open the agent picker to set a model and reasoning effort for each agent. Continuations and retries reuse your choices. Leave either on Default to use the CLI setting.</p>
         <p><b>Drop files</b> on the canvas to keep them nearby. Drop them on a draft to attach them, or on another node to start a draft.</p>
         <p><b>Drag</b> the background to pan. Scroll or pinch to zoom at the pointer. Click the minimap to travel.</p>
-        <p><b>F</b> Focus path ·  <b>0</b> Fit canvas ·  <b>/</b> Prompt ·  <b>Esc</b> Exit</p>
+        <p><b>F</b> Focus path ·  <b>0</b> Fit canvas ·  <b>/</b> Prompt · <b>Esc</b> Exit</p>
       </div> : modal === 'search' ? <div className="search">
         <h2>Search project</h2><input placeholder="Find a prompt, result, group or file" autoFocus value={query} onChange={e => search(e.target.value)}/>
         {groups?.filter(g => g.name.toLowerCase().includes(query.toLowerCase())).map(g =>
           <button key={g.id} onClick={() => locateGroup(g)}><Layers size={16}/>{g.name}<time>{g.members.length} nodes</time></button>)}
-        {cards.filter(c => [c.title,c.agent,c.text,c.pr && '#' + c.pr,workspace || c.kind === 'resource' || c.session === 'minifeed' ? '' : 'users.ts types.ts users.test.ts',...c.paths ?? [],...c.files?.map(f=>f.name) ?? []].join(' ').toLowerCase().includes(query.toLowerCase()))
+        {cards.filter(c => [c.title,c.agent,c.text,...c.paths ?? [],...c.files?.map(f=>f.name) ?? []].join(' ').toLowerCase().includes(query.toLowerCase()))
           .map(c => <button key={c.id} onClick={() => locate(c)}><Search size={16}/>{c.draft && 'Draft · '}{c.title}<time>{c.time}</time></button>)}
       </div> : 'group' in modal ? <GroupForm group={modal.group} count={selection.length}
         save={name => saveGroup(modal.group ? {...modal.group,name} : {id:uid(),name,members:selection,collapsed:true})}
@@ -669,6 +766,8 @@ function App({ initial }: { initial: Project }) {
           setProject(p => ({...p,groups:p.groups?.filter(g => g.id !== modal.group?.id)}))
           setModal(null)
         }}/>
+      : 'checkout' in modal ? <CheckoutHistory history={checkout} state={checkoutState} running={running} byId={byId} locate={locate} point={modal.point} compare={modal.compare}/>
+      : 'apply' in modal ? <WorktreeApply key={modal.apply.id} card={modal.apply} back={() => open(modal.apply)} applied={() => void refresh()}/>
       : 'files' in modal ? <FilePicker files={modal.files} pick={follow}/>
       : 'file' in modal ? <Suspense fallback={<p>Loading versions…</p>}><CompareView file={modal.file} pair={modal.pair}/></Suspense>
       : 'session' in modal ? <form onSubmit={e => {
@@ -682,17 +781,26 @@ function App({ initial }: { initial: Project }) {
         <button className="primary">Create session</button>
       </form> : <div className={'read' + (modal.view.length > 1 ? ' compare' : '')}>
         {modal.view.map(c => c.run ? byId.get(c.id)! : c).map(c => <section key={c.id} data-card={c.id}>
-          <div className="row meta"><Header card={c}/>{c.kind === 'patch' && <strong className="proposalName">{c.title}</strong>}</div>
-          <Content card={c} initial={modal.tab} trace={i => files(c,i)}/>
-          {c.result?.source && byId.has(c.result.source) && <FileChip card={byId.get(c.result.source)!}
-            open={() => preview(byId.get(c.result!.source!)!)}/>}
+          <div className="row meta"><Header card={c}/></div>
+          {linkedCheckpoints.has(c.id) && <CheckoutRun points={linkedCheckpoints.get(c.id)!} open={openCheckpoints}/>}
+          {c.worktree?.path && <WorktreeDetails path={c.worktree.path} revision={c.worktree.revision}
+            review={c.run === 'Complete' && c.worktree.revision ? () => setModal({apply:c}) : undefined}/>}
+          <Content card={c} fileIndex={modal.fileIndex} trace={i => files(c,i)}/>
+          {!!c.worktree?.inputs.length && <div className="row worktreeSources">
+            <strong>Prerequisites</strong>
+            {c.worktree.inputs.map(id => byId.get(id)).filter(card => !!card).map(card =>
+              <FileChip key={card.id} card={card} open={() => open(card)}/>)}
+          </div>}
           {c.kind === 'prompt' && <h2>Agent context · {contextIds(c).length}</h2>}
           {(c.kind === 'prompt' ? contextIds(c) : c.refs)?.map(id => c.excerpt?.node === id ?
             <div className="excerptPreview" key={id}><ExcerptChip part={c.excerpt}/><small>{c.excerpt.revision}</small>
               <pre className="source">{c.excerpt.text}</pre></div> :
             <FileChip key={id} card={byId.get(id)!} open={() => preview(byId.get(id)!)}/>)}
           <div className="row"><button className="secondary" onClick={() => locate(c)}><Focus size={16}/>Locate</button>
-            {busy(c) ? <button className="secondary end" onClick={() => runs.current.get(c.id)?.abort()}>Stop run</button> :
+            {busy(c) ? <button className="secondary end" onClick={() => {
+              runs.current.get(c.id)?.abort()
+              if (c.worktree) update(c.id,{run:'Stopped',text:'Stopped by you.'})
+            }}>Stop run</button> :
               shown.includes(c) && <button className="primary end" onClick={() => branch(c)}><CornerDownRight size={16}/>Continue here</button>}</div>
         </section>)}
       </div>}
@@ -704,5 +812,9 @@ function App({ initial }: { initial: Project }) {
 }
 
 const app = createRoot(document.getElementById('root')!)
-if (workspace) document.title = workspace.name + ' · Maiar Live'
-load().then(initial => app.render(<App initial={initial}/>)).catch(() => app.render('Enable browser storage to open Maiar.'))
+if (workspace) {
+  document.title = workspace.name + ' · Maiar Live'
+  load().then(initial => app.render(<App initial={initial}/>)).catch(() => app.render('Enable browser storage to open Maiar.'))
+} else {
+  app.render(<p>Start Maiar with <code>npm run live</code>.</p>)
+}

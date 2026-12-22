@@ -29,20 +29,7 @@ export function FilePins({ file, index, jump, compare, byId, cam }: TrailProps &
     const w = size(card).w * cam.zoom
     return { x: cam.x + card.x*cam.zoom + w/2, y: cam.y + card.y*cam.zoom - 6, w }
   })
-  // Only link successive revisions on the same PR. Other pins are parallel changes.
-  const last = new Map<number, number>()
   return <>
-    <svg className="fileLinks" width="100%" height="100%">
-      {file.steps.map((s,i) => {
-        if (!s.pr) return null
-        const previous = last.get(s.pr)
-        last.set(s.pr,i)
-        if (previous == null) return null
-        const a = pins[previous], b = pins[i]
-        const y = Math.min(a.y,b.y) - Math.min(64, Math.abs(b.x-a.x)/7)
-        return <path key={s.id} d={`M${a.x},${a.y} C${a.x},${y} ${b.x},${y} ${b.x},${b.y}`}/>
-      })}
-    </svg>
     {file.steps.map((s,i) => {
       const { x, y, w } = pins[i]
       return <button key={s.id} className={'filePin' + (w < 35 ? ' tiny' : '')} aria-pressed={i === index}
@@ -50,7 +37,6 @@ export function FilePins({ file, index, jump, compare, byId, cam }: TrailProps &
         style={{ left: x, top: y }}
         onClick={e => e.shiftKey && i !== index ? compare(index,i) : jump(i)}>
         <strong>{i+1}</strong>
-        {w > 60 && s.pr && <span>#{s.pr}</span>}
         {w > 140 && <><span className="plus">+{s.added}</span><span className="minus">−{s.removed}</span></>}
       </button>
     })}

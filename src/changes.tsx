@@ -1,5 +1,4 @@
 import { ChevronLeft, ChevronRight, History } from 'lucide-react'
-import { diffs } from './file-history.ts'
 import { diffRows } from './diff-context.ts'
 import { DiffLines } from './diff-lines.tsx'
 import type { Card } from './graph.ts'
@@ -8,8 +7,10 @@ export default function Changes({ card, index, select, trace }: {
   card: Card; index: number; select: (index: number) => void; trace?: (index: number) => void
 }) {
   const { id } = card
-  const { base, tip, files } = card.changes ? { base:'Before', tip:card.agent + ' · ' + card.time, files:card.changes } : diffs[id]
+  const files = card.changes ?? []
+  const revision = 'Before → ' + card.agent + ' · ' + card.time
   const file = files[index]
+  if (!file) return <p>No saved file changes.</p>
   return <div className="messageBody diffView">
     <div className="row diffNav">
       <select aria-label="Changed file" value={index} onChange={e => select(Number(e.target.value))}>
@@ -23,8 +24,9 @@ export default function Changes({ card, index, select, trace }: {
     <div className="row diffInfo">
       {trace && <button className="historyLink" onClick={() => trace(index)}><History size={15}/>File history</button>}
       <span>{file.rename ? 'Renamed from ' + file.rename : file.status ?? 'Modified'}</span>
-      <code className="end">{base} → {tip}</code>
+      <code className="end">{revision}</code>
     </div>
-    <DiffLines key={file.path} rows={diffRows(file.hunks)} source={{ node: id, index, path: file.path, revision: base + ' → ' + tip }}/>
+    {'omitted' in file && typeof file.omitted === 'string' && <p>{file.omitted}</p>}
+    <DiffLines key={file.path} rows={diffRows(file.hunks)} source={{ node: id, index, path: file.path, revision }}/>
   </div>
 }

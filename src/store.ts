@@ -1,22 +1,48 @@
-import { busy, example, overview, type Project, type Asset } from './graph.ts'
-import { release } from './demo/release.ts'
-import { withMinifeed } from './demo/minifeed.ts'
+import { busy, overview, type Card, type Session, type Project, type Asset } from './graph.ts'
+import type { WorktreeRun } from './deferred.ts'
 
-// Keep the original four-card workspace and any local work in its own record.
-export const original = new URLSearchParams(location.search).get('project') === 'original'
 type Model = { id: string; name: string; efforts: string[] }
-export const workspace: { cwd: string; name: string; catalog: Record<string, Model[]> } | undefined = import.meta.env.MAIAR_WORKSPACE
+export const workspace: { cwd: string; name: string; catalog: Record<string, Model[]> } = import.meta.env.MAIAR_WORKSPACE
 
-export async function projectFiles(): Promise<string[]> {
-  const response = await fetch('/files', {
-    method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ project:workspace?.cwd }),
+export async function liveRequest<T>(path: string, data = {}, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ project:workspace.cwd, ...data }), signal,
   })
-  if (!response.ok) throw new Error(await response.text() || 'Cannot read project files.')
+  if (!response.ok) throw new Error(await response.text() || 'Maiar request failed.')
   return response.json()
 }
 
-const key = workspace ? 'live:' + workspace.cwd : original ? 'atlas' : 'atlas-release'
-const db = new Promise<IDBDatabase>((resolve, reject) => {
+export const projectFiles = () => liveRequest<string[]>('/files')
+
+type OldCard = Card & { experiment?: WorktreeRun; planStep?: object }
+type OldSession = Session & { experiment?: {base?: string} }
+
+function restoreLive(project: {cards: OldCard[]; sessions: OldSession[]; groups?: Project['groups']}): Project {
+  const sessions = new Map(project.sessions.map(session => [session.id,session]))
+  return {
+    ...project,
+    sessions:project.sessions.map(({id,name,root}) => ({id,name,root})),
+    cards:project.cards.map(({experiment,planStep,...card}) => {
+      if (experiment) {
+        const { inputs,path,revision,readOnly } = experiment
+        card.worktree = {inputs,path,revision,readOnly,base:sessions.get(card.session ?? '')?.experiment?.base}
+      }
+      if (planStep && card.draft) {
+        card.runNow = false
+        const brief = sessions.get(card.session ?? '')?.root
+        if (brief && project.cards.some(c => c.id === brief)) card.refs = [...new Set([brief,...card.refs ?? []])]
+      }
+      if (busy(card)) {
+        card.run = 'Stopped'
+        card.text = 'The page closed before the reply arrived. Start a new run to try again.'
+      }
+      return card
+    }),
+  }
+}
+
+const key = 'live:' + workspace?.cwd
+const db = workspace && new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open('maiar', 1)
   request.onupgradeneeded = () => request.result.createObjectStore('projects')
   request.onsuccess = () => resolve(request.result)
@@ -28,17 +54,11 @@ export async function load() {
   return new Promise<Project>((resolve, reject) => {
     const request = database.transaction('projects').objectStore('projects').get(key)
     request.onsuccess = () => {
-      // Preserve text and links from the retired prototype as ordinary user nodes.
+      // Restore existing requirement cards as ordinary prompts.
       for (const card of request.result?.cards ?? []) {
         if (card.kind === 'requirement') card.kind = 'prompt'
       }
-      if (!workspace) return resolve(original ? request.result ?? example : withMinifeed(request.result ?? release))
-      const project: Project = request.result ?? { cards: [], sessions: [overview] }
-      for (const c of project.cards) if (busy(c)) {
-        c.run = 'Stopped'
-        c.text = 'The page closed before the reply arrived. Start a new run to try again.'
-      }
-      resolve(project)
+      resolve(restoreLive(request.result ?? { cards: [], sessions: [overview] }))
     }
     request.onerror = () => reject(request.error)
   })

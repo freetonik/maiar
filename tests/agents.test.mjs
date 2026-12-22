@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAgent, allowed, subscription } from '../server/agents.mjs'
+import { localProvider } from '../server/local-provider.mjs'
 
 test('only same-origin JSON posts to the loopback server can start a run', () => {
   const headers = { host:'127.0.0.1:4173', origin:'http://127.0.0.1:4173', 'content-type':'application/json' }
@@ -27,7 +28,8 @@ process.stdin.on('end', () => {
   if (prompt === 'fail') { console.error('Please sign in'); process.exitCode = 1 }
   else if (prompt === 'wait') setTimeout(()=>{},10000)
   else {
-    const result = JSON.stringify({args:process.argv.slice(2),prompt,cwd:process.cwd()})
+    const result = JSON.stringify({args:process.argv.slice(2),prompt,cwd:process.cwd(),
+      localKeyPresent:!!process.env.MAIAR_LOCAL_API_KEY,openaiKeyPresent:!!process.env.OPENAI_API_KEY})
     if (process.argv[2] === 'exec') {
       console.error('model:       test-codex')
       console.error('x'.repeat(2500))
@@ -70,9 +72,29 @@ process.stdin.on('end', () => {
     await assert.rejects(withSettings(agent,'--help','high'),/model/i)
     await assert.rejects(withSettings(agent,model,'invalid'),/effort/i)
   }
+  const localEnv = {...env,MAIAR_LOCAL_BASE_URL:'http://127.0.0.1:8000/v1/',
+    MAIAR_LOCAL_MODEL:'local-test',MAIAR_LOCAL_API_KEY:'synthetic',OPENAI_API_KEY:'synthetic-cloud'}
+  await subscription('Local',localEnv)
+  const local = JSON.parse((await runAgent({agent:'Local',prompt,cwd,env:localEnv,catalog:{Local:[{id:'local-test',efforts:[]}]}})).answer)
+  assert.ok(local.args.includes('model_providers.maiar_local.base_url="http://127.0.0.1:8000/v1"'))
+  assert.ok(local.args.includes('model_providers.maiar_local.wire_api="responses"'))
+  assert.ok(local.args.includes('model_providers.maiar_local.env_key="MAIAR_LOCAL_API_KEY"'))
+  assert.equal(local.args[local.args.indexOf('--model')+1],'local-test')
+  assert.equal(local.localKeyPresent,true)
+  assert.equal(local.openaiKeyPresent,false)
+  const cloud = JSON.parse((await runAgent({agent:'Claude',prompt,cwd,env:localEnv})).answer)
+  assert.equal(cloud.localKeyPresent,false)
   await assert.rejects(run('Claude','fail'),/Please sign in/)
   const controller = new AbortController()
   const pending = run('Codex','wait',controller.signal)
   controller.abort()
   await assert.rejects(pending,/stopped/i)
+})
+
+test('local endpoint configuration requires a model and a credential-free loopback URL', () => {
+  assert.equal(localProvider({}),undefined)
+  assert.throws(() => localProvider({MAIAR_LOCAL_BASE_URL:'http://127.0.0.1:8000/v1'}),/MAIAR_LOCAL_MODEL/)
+  for (const base of ['https://example.com/v1','http://key@127.0.0.1/v1','http://localhost/v1?key=x']) {
+    assert.throws(() => localProvider({MAIAR_LOCAL_BASE_URL:base,MAIAR_LOCAL_MODEL:'model'}),/loopback/)
+  }
 })

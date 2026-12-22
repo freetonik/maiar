@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { CodeXml, CornerDownRight, X } from 'lucide-react'
 import { excerpt, type DiffRow, type DiffSource, type Excerpt } from './diff-context.ts'
 
@@ -14,14 +14,14 @@ export function ExcerptChip({ part, remove }: { part: Excerpt; remove?: () => vo
   </span>
 }
 
-type Props = { source: DiffSource; rows: DiffRow[]; render?: (line: string) => ReactNode; inline?: boolean }
+type Props = { source: DiffSource; rows: DiffRow[] }
 
-export function DiffLines({ source, rows, render, inline }: Props) {
+export function DiffLines({ source, rows }: Props) {
   const { ask, highlight } = useContext(DiffContext)!
   const pre = useRef<HTMLPreElement>(null)
   const drag = useRef<number | null>(null)
   const [range, setRange] = useState<[number,number] | null>(() =>
-    !inline && highlight && highlight.node === source.node && highlight.index === source.index &&
+    highlight && highlight.node === source.node && highlight.index === source.index &&
     highlight.revision === source.revision ? [highlight.start, highlight.end] : null)
   const part = range && excerpt(source, rows, ...range)
 
@@ -50,7 +50,7 @@ export function DiffLines({ source, rows, render, inline }: Props) {
         <button className="askLines end" onClick={() => { setRange(null); ask(part) }}><CornerDownRight size={14}/>Prompt from selection</button>
       </> : <span>Select text or Shift-click line numbers to start a prompt.</span>}
     </div>
-    <pre ref={pre} className={'source selectableDiff' + (render ? '' : ' unified')} tabIndex={0} aria-label={source.path}
+    <pre ref={pre} className="source selectableDiff unified" tabIndex={0} aria-label={source.path}
       onDoubleClick={e => e.stopPropagation()}
       onPointerMove={e => {
         if (drag.current == null || !(e.buttons & 1)) return
@@ -75,8 +75,8 @@ export function DiffLines({ source, rows, render, inline }: Props) {
               setRange([drag.current,i])
             }}
             onClick={e => { if (!e.detail) setRange([e.shiftKey && range ? range[0] : i,i]) }}>
-            {render ? <em>{after ?? before}</em> : <><em>{before}</em><em>{after}</em></>}
-          </button><b>{sign}</b>{render ? render(line) : line}{'\n'}
+            <em>{before}</em><em>{after}</em>
+          </button><b>{sign}</b>{line}{'\n'}
         </span>
       })}
     </pre>

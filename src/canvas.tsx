@@ -17,7 +17,7 @@ function edgeGeometry(from: Card, to: Card, ref = false) {
   const left = !ref || from.x + size(from).w <= to.x
   const excerpt = to.excerpt?.node === from.id && !to.omitParent
   const x = from.x + (left ? size(from).w : 0)
-  const y = from.y + (excerpt && (from.pr || from.changes?.length) ? size(from).h - 25 : size(from).h / 2)
+  const y = from.y + (excerpt && from.changes?.length ? size(from).h - 25 : size(from).h / 2)
   const endX = to.x + (right ? size(to).w : 0)
   const endY = to.y + size(to).h * (excerpt ? to.draft ? .66 : .84 : ref && to.draft ? .66 : .5)
   const d = Math.max(50, Math.abs(endX - x) * .54)
@@ -27,15 +27,16 @@ function edgeGeometry(from: Card, to: Card, ref = false) {
 
 const Edges = memo(function Edges({ cards, path, selected }: LinkProps) {
   const byId = new Map(cards.map(c => [c.id, c]))
-  return cards.map(to => [...new Set([...to.parents, ...to.refs ?? []])].map(id => {
+  return cards.map(to => [...new Set([...to.parents, ...to.refs ?? [], ...to.dependencies ?? []])].map(id => {
     const from = byId.get(id)
     if (!from) return null
     const ref = to.refs?.includes(id)
-    const { x, y, endX, endY, curve } = edgeGeometry(from, to, ref)
+    const dep = to.dependencies?.includes(id)
+    const { x, y, endX, endY, curve } = edgeGeometry(from, to, ref || dep)
     const excluded = to.omitParent && to.parents.includes(id)
     const active = !excluded && (selected?.id === to.id || (path?.has(id) && path.has(to.id)))
-    return <g key={id + to.id} className={(ref ? 'reference ' : !excluded && to.excerpt?.node === id ? 'excerptLink ' : '') + (active ? 'highlight' : path || excluded ? 'dim' : '')}>
-      <path strokeWidth={active ? 'var(--active)' : 'var(--normal)'} d={curve} strokeDasharray={ref ? 'var(--dash)' : undefined}/>
+    return <g key={id + to.id} className={(dep ? 'dependencyLink ' : ref ? 'reference ' : !excluded && to.excerpt?.node === id ? 'excerptLink ' : '') + (active ? 'highlight' : path || excluded ? 'dim' : '')}>
+      <path strokeWidth={active ? 'var(--active)' : 'var(--normal)'} d={curve} strokeDasharray={ref && !dep ? 'var(--dash)' : undefined}/>
       <circle cx={x} cy={y} r={4.5}/><circle cx={endX} cy={endY} r={4.5}/>
     </g>
   }))
@@ -54,11 +55,12 @@ export function LinkPreview({ connection, cam, target }: { connection: Connectio
   const x = cam.x + source.x * cam.zoom
   const y = cam.y + (source.y + size(source).h * .66) * cam.zoom
   const d = Math.max(45, Math.abs(cursor.x - x) * .45)
-  const included = target && contextIds(source).includes(target.id)
-  const label = !snap ? 'Drag to a node · Esc to cancel'
-    : included ? 'Already in context' : 'Add · ' + target.title
+  const dependency = source.runNow === false
+  const included = target && (dependency ? source.dependencies ?? [] : contextIds(source)).includes(target.id)
+  const label = !snap ? (dependency ? 'Connect to a prerequisite step' : 'Drag to a node · Esc to cancel')
+    : included ? (dependency ? 'Already a prerequisite' : 'Already in context') : (dependency ? 'Wait for · ' : 'Add · ') + target.title
   const top = snap ? cam.y + target.y * cam.zoom - 42 : cursor.y - 42
-  return <div className="linkPreview">
+  return <div className={'linkPreview' + (dependency ? ' planLinkPreview' : '')}>
     <svg width="100%" height="100%">
       {snap ? <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.zoom})`}>
         <path d={snap.curve} vectorEffect="non-scaling-stroke"/>

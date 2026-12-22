@@ -15,7 +15,7 @@ test('linked checkout files send unique relative paths only, including on retry'
   const nodes = new Map([...inputs,['f',{paths:['a.ts','src/b.ts'],text:'private contents'}],['g',{paths:['a.ts']}]])
   const request = { ...draft, id:'draft',kind:'prompt',x:0,y:0,draft:['Codex'],refs:['f','g'] }
   assert.deepEqual(projectPaths(request,nodes),['a.ts','src/b.ts'])
-  const [prompt] = turn([request],request,request.text,request.refs,request.draft,undefined,true)
+  const [prompt] = turn([request],request,request.text,request.refs,request.draft)
   const message = livePrompt(request,nodes)
   assert.ok(message.includes('src/b.ts'))
   assert.doesNotMatch(message,/private contents/)
@@ -42,7 +42,7 @@ test('diff selections replace the parent reply and attached text is decoded', ()
 
 test('numbered tasks never multiply live calls and the two agents have independent results', () => {
   const request = { ...draft, id:'draft',kind:'prompt',x:0,y:0,draft:['Codex','Claude'] }
-  const [prompt,...results] = turn([request],request,'1. Review\n2. Explain',request.refs,request.draft,undefined,true)
+  const [prompt,...results] = turn([request],request,'1. Review\n2. Explain',request.refs,request.draft)
   assert.equal(prompt.id,request.id)
   assert.ok(!prompt.draft)
   assert.deepEqual(results.map(r=>r.agent),request.draft)
@@ -51,8 +51,6 @@ test('numbered tasks never multiply live calls and the two agents have independe
   for (const result of results) {
     assert.equal(result.run,'Queued')
     assert.deepEqual(result.parents,[prompt.id])
-    assert.equal(result.result,undefined)
-    assert.equal(result.version,undefined)
   }
 })
 
@@ -61,7 +59,7 @@ test('draft width doubles and the old draft never displaces its own results', ()
   assert.equal(size(request).w,688)
   request.width = 840
   assert.equal(size(request).w,840)
-  const [prompt,result] = turn([request],request,request.text,[],request.draft,undefined,true)
+  const [prompt,result] = turn([request],request,request.text,[],request.draft)
   assert.equal(size(prompt).w,304)
   assert.equal(result.y + size(result).h/2, prompt.y + size(prompt).h/2)
 })
@@ -69,10 +67,10 @@ test('draft width doubles and the old draft never displaces its own results', ()
 test('live settings follow each result and remain on the sent prompt for retries', () => {
   const settings = {Codex:{model:'test-model',effort:'low'},Claude:{model:'sonnet',effort:'high'}}
   const request = { ...draft, id:'draft',kind:'prompt',x:0,y:0,draft:['Codex','Claude'],settings }
-  const [prompt,codex,claude] = turn([request],request,request.text,[],request.draft,undefined,true)
+  const [prompt,codex,claude] = turn([request],request,request.text,[],request.draft)
   assert.deepEqual(codex.requested,settings.Codex)
   assert.deepEqual(claude.requested,settings.Claude)
-  const [,retry] = turn([prompt,codex,claude],prompt,prompt.text,[],['Claude'],undefined,true)
+  const [,retry] = turn([prompt,codex,claude],prompt,prompt.text,[],['Claude'])
   assert.deepEqual(retry.requested,settings.Claude)
   assert.equal(retry.actualModel,undefined)
   const cards = [prompt,codex,claude,retry]

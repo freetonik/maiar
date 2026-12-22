@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { contextIds, example, moveCards } from '../src/graph.ts'
+import { contextIds, moveCards } from '../src/graph.ts'
+import { cards } from './graph-fixture.mjs'
 import { groupLayout, remainingGroups } from '../src/groups.ts'
 
-const cards = example.cards
 const [start, plan, checks, patch] = cards
 const group = { id:'review', name:'Planning', members:[plan.id,checks.id], collapsed:true }
 

@@ -77,15 +77,10 @@ h2 small { display: inline-block; font-size: 12px; font-weight: 550; line-height
 .stack:hover > :nth-child(2) { transform: translateY(-9px) }
 .stack > :only-child { width: 75%; transform: none }
 .resource h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.ts { display: inline-flex; align-items: flex-end; justify-content: flex-end; background: #3478c8; color: white; width: 17px; height: 17px; padding: 1px; border-radius: 3px; font: bold 10px/1 Arial }
-.filename, .attachment { font: 13px ui-monospace, monospace }
-.filename { font-size: 14px; letter-spacing: -.3px; height: 29px; margin: 14px 0 11px; font-weight: 500; gap: 8px }
-.filename button { color: #777e88; padding: 5px }
+.attachment { font: 13px ui-monospace, monospace }
 .plus { color: #15825d; margin-left: 4px }
 .minus { color: #c04959 }
-.pane { background: #f7f8fb; border-radius: 10px; height: 250px; overflow: auto; margin: 0 -7px }
 .source { font: 13px/19px ui-monospace, 'SFMono-Regular', Consolas, monospace; letter-spacing: -.22px; color: #29364a; user-select: text; cursor: text; tab-size: 2; overflow: auto; background: #f7f8fb; border-radius: 10px; margin: 0; padding: 10px 0 }
-.pane .source { height: 100% }
 .source > span { display: block; min-width: max-content; padding-right: 10px }
 .source em, .source b { color: #9da3af; display: inline-block; font: inherit; user-select: none; text-align: right; width: 27px; padding-right: 4px }
 .source b { width: 20px; text-align: center }
@@ -93,31 +88,12 @@ h2 small { display: inline-block; font-size: 12px; font-weight: 550; line-height
 .source .add b { color: #118552 }
 .source .remove { background: #ffe4e6 }
 .source .remove b { color: #d54251 }
-.source .keyword { color: #903cb8 }
-.source .type { color: #1d5eae }
-.pane p { padding: 18px }
-.pane .results { margin: 13px 20px }
-.results { margin-top: 15px }
-.results h2 { font-size: 18px; margin: 0 }
-.status { font-size: 12px; font-weight: 550; border-radius: 7px; color: #118352; background: #dff7e9; padding: 4px 7px }
-.status.fail { background: #ffebeb; color: #c33741 }
-.test { height: 25px; gap: 9px; font-size: 14px; letter-spacing: -.22px; color: #424957 }
-.test:nth-child(2) { margin-top: 10px }
-.test svg { width: 16px; height: 16px; color: #21a675; stroke-width: 2.2 }
-.test .fail { color: #e5555a }
-.test-footer { margin-top: 9px; font-size: 12px; color: #747982; border-top: 1px solid var(--edge); padding-top: 4px }
-.test-footer button { color: #3965c5; padding-right: 3px; gap: 5px; font-size: 13px }
 article.note p { -webkit-line-clamp: 3 }
 .read h3, summary { font-size: 14px; font-weight: 500; margin: 16px 0 10px }
 summary { cursor: pointer }
-.read .pane { height: min(460px, 52vh); margin: 0 }
 .read .source { font-size: 14px; line-height: 1.7 }
 .read .secondary { margin-top: 10px }
 .read section > .row:last-child .secondary { margin: 0 }
-.tabs { margin-top: 10px; gap: 3px }
-.tabs button { font-size: 13px; color: #747982; gap: 6px; padding: 7px 9px }
-.tabs svg { width: 16px; height: 16px }
-.tabs .active { background: #eff2f5; color: #20232a }
 .branch { position: absolute; right: -15px; top: calc(50% - 15px); height: 30px; width: 30px; padding: 0; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 3px #fff; color: white; z-index: 1 }
 .branch:hover, .send:hover, .primary:hover { background: #215bd2 }
 .panel, .popup { position: fixed; background: #fff; box-shadow: var(--shadow); border: 1px solid #121e331f; border-radius: 14px }
@@ -230,7 +206,6 @@ input:not([type=file]) { border: 1px solid var(--edge); width: 100%; padding: 12
 .messageMode { display: flex; background: #edf0f5; padding: 3px; border-radius: 9px }
 .messageMode button { padding: 5px 9px; font-size: 12px; color: #565f70; border-radius: 6px }
 .messageMode [aria-pressed=true] { color: #232938; background: white; box-shadow: 0 1px 3px #1424411c }
-.incomplete { margin-bottom: 12px; padding: 10px 12px; background: #fff3d3; color: #68460f; border-radius: 8px }
 .messageBody {
   width: 100%; padding: 18px 0; border-block: 1px solid var(--edge); overflow-y: auto;
   user-select: text; overflow-wrap: anywhere; font-size: 15px; line-height: 1.65; color: #363b45;
@@ -252,7 +227,6 @@ input:not([type=file]) { border: 1px solid var(--edge); width: 100%; padding: 12
 .messageTable table { border-collapse: collapse; min-width: 580px; font-size: 14px; line-height: 1.55 }
 .messageTable th, .messageTable td { text-align: left; vertical-align: top; border: 1px solid var(--edge); padding: 10px 12px }
 .messageTable th { font-weight: 600; background: #f6f7fa; white-space: nowrap }
-.messageBody + .pullRequest { margin-top: 14px }
 .messageBody + h2 { font-size: 15px; margin: 16px 0 8px; letter-spacing: -.3px }
 .read section:has(.messageBody) .chip { max-width: 100%; margin-top: 3px }
 @media (max-width: 600px) {
@@ -284,50 +258,15 @@ input:not([type=file]) { border: 1px solid var(--edge); width: 100%; padding: 12
   .planning { bottom: 14px }
   .zoom { bottom: 78px; left: 12px }
   .compare section { width: 73vw }
-  .tabs { overflow: auto }
-  .tabs button { font-size: 12px; padding: 6px }
 }
-.filename .checkPatch { font: 12px 'Inter Variable', sans-serif; letter-spacing: 0 }
-.filename .checkPatch:hover { background: transparent; text-decoration: underline }
-@media (max-width: 700px) {
-  .read .filename { gap: 5px; font-size: 12px }
-  .read .filename button { padding: 2px }
-  .read .filename .status { font-size: 11px }
-  .read .test-footer { flex-wrap: wrap }
-}
-.filename strong { font: 600 18px 'Inter Variable',sans-serif; letter-spacing: -.6px }
-.filename a { display: flex; padding: 5px; border-radius: 6px; color: #747982 }
-.filename a:hover { background: #edf1f8; color: var(--blue) }
-.filebar { margin: 0 -7px; padding: 4px; background: #edf0f5; border-radius: 10px 10px 0 0; gap: 2px; overflow-x: auto }
-.filebar button { padding: 7px 10px; font: 12px ui-monospace, monospace; gap: 6px; color: #5a6272; border-radius: 7px }
-.filebar .active { background: white; color: #1b283b; box-shadow: 0 1px 3px #14244114 }
-.filebar .ts { width: 14px; height: 14px; font-size: 9px }
-.pane, .filebar + .source { border-radius: 0 0 10px 10px }
-.pane { height: 306px }
-article .source { line-height: 17px; padding: 8px 0 }
-.read .filebar { margin: 0 }
-.attached { position: absolute; bottom: 17px; left: 20px }
-.attached .attachment { position: static }
-.steps { padding-top: 2px }
-.steps button { width: 100%; padding: 9px 0; border-radius: 4px; justify-content: flex-start; font-size: 13px; font-weight: 450; color: #515966 }
-.steps button + button { border-top: 1px solid #eef0f3 }
-.steps code { color: #282f3e; font: 13px ui-monospace, monospace; width: 115px; text-align: left }
-@media (max-width: 700px) {
-  .read .filename strong { font-size: 14px }
-  .read .filebar button { padding: 5px }
-}
-
 .overviewCount { position: fixed; top: 84px; left: 36px; font-size: 13px; color: #717885; pointer-events: none }
-.below a { display: block; padding: 10px; text-decoration: none; color: #3768b9; font-size: 13px }
 .landmark { position: absolute; color: #4a5262; letter-spacing: -.3px; font-size: clamp(11px, .95vw, 14px); padding: 4px; gap: 5px; background: #f8f9faef }
 .landmark svg { color: #7588a3 }
 .landmark:hover { color: #2464cd; background: #e6effc }
-.proposalName { margin-left: 8px; color: #485365 }
 @media (min-width: 1160px) {
   .compare:has(section:nth-child(3)) section { width: calc((94vw - 106px) / 3) }
   .compare:has(section:nth-child(3)) .source { font-size: clamp(11px, .86vw, 14px); line-height: 1.5 }
   .compare:has(section:nth-child(3)) .source > span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 2px }
-  .compare:has(section:nth-child(3)) .filebar button { padding: 6px 5px; font-size: 11px }
 }
 :is(.miniature,.compact) article { cursor: zoom-in; display: flex; flex-direction: column; justify-content: center; gap: 12px; box-shadow: 0 0 0 2px #cdd4df, 0 6px 12px #2034560e }
 :is(.miniature,.compact) .prompt { color: #7d5314; background: #ffe6aa; box-shadow: 0 0 0 2px #daad50 }
@@ -335,18 +274,10 @@ article .source { line-height: 17px; padding: 8px 0 }
 .compact strong { line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 .compact .row svg { width: 39px; height: 39px }
 .compact .row button { padding: 0; color: #707889 }
-.compact .status { font-size: 26px; align-self: flex-start }
-.compact .patch { font-size: 43px; padding: 40px; gap: 34px }
-.compact .patch .status { font-size: 36px; padding: 8px 14px }
-.compact .inspect { background: #f1f4f9; padding: 16px; font-size: 32px }
-.compact .inspect svg { width: 35px; height: 35px }
 .miniature article { align-items: center; border-radius: 48px; box-shadow: 0 0 0 8px #cdd4df, 0 12px 24px #20345616 }
 .miniature article svg { width: 121px; height: 121px }
 .miniature article.prompt { box-shadow: 0 0 0 8px #dfb05a }
 .miniature .prompt svg { width: 94px; height: 94px }
-.miniature article.patch .lucide { height: 105px; width: 130px; color: #626c7d }
-.miniature .status { width: 75%; height: 35px; background: #38b18a; border-radius: 40px; font-size: 0 }
-.miniature .status.fail { background: #ed7474 }
 :is(.miniature,.compact) article:hover { box-shadow: 0 0 0 9px #8bb0f4 }
 .miniature article.selected { box-shadow: 0 0 0 15px var(--blue), 0 0 0 44px #397ef217 }
 .compact article.selected { box-shadow: 0 0 0 5px var(--blue), 0 0 0 14px #397ef217 }
@@ -386,8 +317,6 @@ article.included { outline: 2px solid #6395ee; outline-offset: 3px }
   color: white; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-.pullRequest { display: inline-flex; gap: 5px; align-items: center; color: #295fb9; font-size: 13px; font-weight: 550; text-decoration: none }
-.pullRequest:hover { text-decoration: underline }
 .previewTitle {
   font-weight: 600; font-size: 19px; line-height: 1.25; letter-spacing: -.7px; margin: 18px 0 7px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -409,13 +338,7 @@ article.included { outline: 2px solid #6395ee; outline-offset: 3px }
 .preview pre { white-space: pre-wrap }
 :is(.preview,.previewTitle) code { background: #61729014; padding: 1px 3px; border-radius: 4px; font-size: .9em }
 .preview .messageTable { overflow: hidden }
-article .pullRequest { position: absolute; bottom: 17px; left: 20px }
-.replay { top: 82px; left: 178px; padding: 2px 6px; font-size: 13px }
-.replay span { margin: 0 6px; color: #686e79 }
-@media (max-width: 700px) {
-  .replay { top: 101px; left: 12px; font-size: 12px; gap: 0 }
-  .replay span { display: none }
-}
+
 
 .links .reference { stroke: #967ac5 }
 .links .reference.highlight { stroke: #8046d8 }
@@ -477,12 +400,6 @@ form .primary:disabled { background: #e9edf4; color: #667287 }
 article.selected:has(.selectionOrder:not(.first)) { outline: 3px solid #8959d8 }
 .compact .selectionOrder { transform: scale(1.7) }
 .miniature .selectionOrder { transform: scale(3) }
-.composer .meta .splitMode { padding: 4px 6px; gap: 4px; background: #ffffffbd; font-size: 12px }
-.composer .meta .splitMode svg { width: 14px; height: 14px }
-.resultTag { color: #675398; background: #f3edff; padding: 3px 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-article.note:has(.resultTag) h2 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-article.note:has(.resultTag) p { -webkit-line-clamp: 5 }
-.read section:has(.resultTag) h2 { margin-top: 15px; overflow-wrap: anywhere }
 
 .openDiff {
   position: absolute; bottom: 11px; right: 16px; font-size: 12px; padding: 5px 8px; gap: 5px;
@@ -537,7 +454,6 @@ article.note:has(.resultTag) p { -webkit-line-clamp: 5 }
 .tracing .compact article:not(.dim) { outline-width: 6px }
 .tracing article.selected:not(.dim) { outline-color: var(--blue) }
 .tracing .dim { opacity: .21 }
-.fileLinks { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: #269486; stroke-width: 2 }
 .filePin {
   position: absolute; transform: translate(-50%, -50%); padding: 3px; border-radius: 20px; font-size: 12px;
   background: white; box-shadow: 0 0 0 1px #198479, 0 2px 6px #12423a22; gap: 5px;
@@ -583,8 +499,7 @@ article.note:has(.resultTag) p { -webkit-line-clamp: 5 }
 .lineTools .askLines:hover { background: #0c655d }
 .lineTools strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 600 12px ui-monospace, monospace; color: #10584e }
 .diffView .lineTools { border-radius: 9px 9px 0 0 }
-.pane:has(.lineTools) { display: flex; flex-direction: column }
-.pane .selectableDiff, .diffView .source.selectableDiff { border-radius: 0 0 9px 9px; position: relative; margin: 0 }
+.diffView .source.selectableDiff { border-radius: 0 0 9px 9px; position: relative; margin: 0 }
 .selectableDiff .lineNumber { font: inherit; letter-spacing: inherit; display: inline-block; padding: 0; border-radius: 3px; user-select: none; touch-action: none; text-indent: 0 }
 .lineNumber:hover, .lineNumber:focus-visible { background: #ccece6 }
 .lineNumber:hover em, .lineNumber:focus-visible em, .pickedLine em { color: #08685c }
@@ -607,20 +522,26 @@ article.prompt:not(.draft) .excerptChip { position: absolute; left: 18px; bottom
   .lineTools .askLines { padding-inline: 6px }
 }
 
-.workspace { pointer-events: none; left: 24px; top: 82px; padding: 8px 12px; font-size: 13px; color: #11675a; max-width: calc(100vw - 48px); white-space: nowrap }
-.workspace span { width: 7px; height: 7px; border-radius: 50%; background: #139479; flex-shrink: 0 }
+.workspace { left: 24px; top: 82px; padding: 8px 12px; font-size: 13px; color: #34425a; max-width: calc(100vw - 48px); white-space: nowrap }
+.workspace:hover { background: #eff5f5 }
+.checkoutDot { width: 7px; height: 7px; margin-right: 2px; border-radius: 50%; background: #99a2b0; flex-shrink: 0 }
+.checkoutDot[data-state="Current checkout"] { background: #139479 }
+.checkoutDot:is([data-state="Local edits"],[data-state="Working"]) { background: #c78826 }
+.checkoutButtonLabel { color: #11675a; padding-left: 6px; border-left: 1px solid var(--edge) }
 .workspace code { color: #626c7d; margin-left: 4px; overflow: hidden; text-overflow: ellipsis }
-.workspace ~ .context { top: 128px }
+.workspace ~ :is(.context,.overviewCount) { top: 128px }
 .empty button { pointer-events: auto }
 .runTag { font-size: 12px; color: #11675a; background: #e0f6ee; border-radius: 6px; padding: 3px 6px; white-space: nowrap }
 .runTag[data-status=Failed] { color: #ac303c; background: #ffeaed }
+.runTag:is([data-status="Blocked"],[data-status="Waiting"]) { color: #795716; background: #fff0cc }
 .runTag[data-status=Stopped] { color: #646d7e; background: #eef0f4 }
 .compact .runTag { font-size: 26px; margin-left: 8px }
 article:has(.runTag) h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 article:has(.runTag) p { overflow-wrap: anywhere }
 @media (max-width: 700px) {
   .workspace { top: 62px; left: 12px; max-width: calc(100vw - 24px) }
-  .workspace ~ .context { top: 104px }
+  .workspace code { display: none }
+  .workspace ~ :is(.context,.overviewCount) { top: 104px }
 }
 
 article.draft { container-type: inline-size }
@@ -656,6 +577,102 @@ article.draft { container-type: inline-size }
 .read .modelLine { overflow-wrap: anywhere; max-width: 100%; user-select: text }
 .read .modelLine span:first-child { white-space: normal }
 
+.checkpointBadge {
+  position: absolute; left: 16px; bottom: 11px; height: 26px; padding: 3px 7px;
+  color: #526379; border-radius: 7px; background: #f0f3f8;
+  font: 11px ui-monospace, monospace; gap: 5px;
+}
+.checkpointBadge:hover { background: #e4ebf6 }
+.checkpointBadge[data-current=true] { color: #11675a; background: #e0f6ee; font-family: inherit }
+.checkpointBadge[data-current=true]:hover { background: #cef0e5 }
+.full article.note.hasCheckpoint .preview { max-height: 2lh }
+.hasCheckpoint .openDiff { max-width: calc(100% - 165px) }
+.openDiff .diffLabel { overflow: hidden; text-overflow: ellipsis }
+.openDiff :is(.plus,.minus) { flex-shrink: 0 }
+:is(.miniature,.compact) .checkpointBadge {
+  width: 46px; height: 46px; left: auto; right: 12px; bottom: 12px; padding: 0; border-radius: 50%;
+}
+:is(.miniature,.compact) .checkpointBadge svg { width: 29px; height: 29px }
+:is(.miniature,.compact) .checkpointBadge span { display: none }
+.miniature .checkpointBadge { display: none }
+.miniature .checkpointBadge[data-current=true] { display: grid; width: 80px; height: 80px; place-content: center }
+.miniature .checkpointBadge[data-current=true] svg { width: 52px; height: 52px }
+.historicalContext {
+  flex: none; align-self: flex-start; font-size: 12px; padding: 4px 7px;
+  background: #fffaf0; color: #79500d; border: 1px solid #e8c879; gap: 5px;
+}
+.historicalContext code { font: 11px ui-monospace, monospace }
+.checkoutRun { flex-wrap: wrap; margin-top: 10px; color: #526379; font-size: 12px; padding-block: 4px }
+.checkoutRun button { padding: 5px 8px; background: #f0f3f8 }
+.checkoutRun button:hover { background: #e4ebf6 }
+.checkoutRun code { font: 11px ui-monospace, monospace }
+
+dialog:has(.checkoutHistory) { position: fixed; inset: 20px 0 auto; margin: 0 auto; width: max-content }
+.checkoutHistory { width: min(660px, calc(94vw - 54px)); color: #34425a }
+.checkoutHistory h2 { color: #29303b; margin-right: 26px }
+.checkoutSummary {
+  padding: 12px; border-radius: 12px; background: #f1f6f7;
+  border: 1px solid #dfe8eb; align-items: center;
+}
+.checkoutSummaryText { overflow: hidden; flex: 1 }
+.checkoutSummaryText strong { flex-wrap: wrap; font-size: 14px; color: #254e4a }
+.checkoutSummaryText code {
+  display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin-top: 4px; font-size: 12px; color: #546478;
+}
+.checkoutHistory button:disabled { opacity: .48 }
+.checkoutState {
+  background: #e0f6ee; color: #11675a; padding: 3px 6px; border-radius: 5px;
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.checkoutState:is([data-state="Local edits"],[data-state="Working"]) { background: #fff0cc; color: #795716 }
+.checkoutState:is([data-state="Checking…"],[data-state="Unavailable"],[data-state="No checkpoints"]) { background: #e9edf4; color: #526379 }
+.checkpointTimeline {
+  list-style: none; margin: 14px 0; padding: 0; max-height: min(42dvh,350px);
+  overflow: auto; overscroll-behavior: contain;
+}
+.checkpointRow { width: 100%; text-align: left; justify-content: flex-start; min-height: 52px; gap: 10px; padding: 8px 10px }
+.checkpointRow[aria-pressed=true] { background: #e9f1fb; color: #253f67 }
+.checkpointRow > svg { color: #4a7298 }
+.checkpointRow > code { font-size: 12px; color: #526379 }
+.checkpointDescription { flex: 1; min-width: 0 }
+.checkpointDescription :is(strong,span) { display: block; overflow: hidden; text-overflow: ellipsis }
+.checkpointDescription span { font-size: 12px; color: #69788b; margin-top: 3px }
+.checkpointEmpty { padding: 14px 2px; font-size: 13px; color: #69788b }
+.checkpointFooter { gap: 8px; margin-top: 14px; flex-wrap: wrap }
+.checkpointFooter button { font-size: 13px }
+.checkpointHelp { display: block; margin-top: 12px; color: #69788b; line-height: 1.4 }
+.checkpointError {
+  margin: 12px 0; padding: 10px; border-radius: 8px; background: #ffedf0;
+  color: #972e39; font-size: 13px; overflow-wrap: anywhere;
+}
+.terminalDestination {
+  border-left: 3px solid #aad5ca; padding: 6px 10px; font-size: 13px;
+}
+.terminalDestination p { margin: 0 0 4px; font-size: inherit; color: #795716 }
+.terminalDestination code { display: block; margin-top: 4px; user-select: text; overflow-wrap: anywhere }
+.checkpointComparison { margin-top: 12px; height: min(49dvh,410px); overflow: hidden }
+.checkpointComparison > :not(.source) { flex-shrink: 0 }
+.checkpointSides { margin-bottom: 12px; align-items: end; gap: 8px }
+.checkpointSides label { flex: 1; min-width: 0; font-size: 12px; font-weight: 600 }
+.checkpointSides select {
+  display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid #dfe4ec;
+  background: #f6f8fb; border-radius: 7px; color: inherit; font: 12px ui-monospace, monospace;
+}
+.checkpointComparison .diffInfo code { min-width: 0; text-overflow: ellipsis; overflow: hidden }
+.checkpointComparison .source.unified { flex: 1; min-height: 0; overscroll-behavior: contain }
+@media (max-width: 550px) {
+  dialog:has(.checkoutHistory) { top: 12px }
+  .checkoutSummary { flex-wrap: wrap }
+  .checkoutSummaryText { flex: 1 1 100% }
+  .checkoutSummary .end { margin-left: 0 }
+  .checkpointRow { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 3px 8px }
+  .checkpointRow .checkoutState { grid-column: 2 / span 2; justify-self: start }
+  .checkpointFooter .end { margin-left: 0 }
+  .checkpointSides { flex-wrap: wrap }
+  .checkpointSides label { flex: 1 1 calc(100% - 40px) }
+}
+
 .projectTree { top: 78px; right: 24px; width: min(335px,94vw); max-height: calc(100dvh - 100px); padding: 14px }
 .projectTree .row { margin-bottom: 8px; padding-left: 4px }
 .projectTree .end { width: auto; padding: 6px }
@@ -684,3 +701,34 @@ article .fileGroup code { white-space: nowrap; overflow: hidden; text-overflow: 
   .projectTree { top: 60px; right: 10px }
   .options:has(.trigger) button { padding: 5px }
 }
+.dependencyRow { min-height: 34px; gap: 5px }
+.dependencyRow button { padding: 5px 7px; color: #2f4d5e; font-size: 12px; white-space: nowrap }
+.dependencyRow small { color: #6a624f; font-size: 11px }
+.runNow { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap }
+.runNow input[type=checkbox] { margin: 0; width: 14px; height: 14px; accent-color: var(--blue) }
+.draft .dependencyPort { background: #1b7484 }
+.draft .dependencyPort:hover, .connecting .selected .dependencyPort { background: #0c5b6d }
+.links .dependencyLink { stroke: #1b7484 }
+.links .dependencyLink.highlight { stroke: #0b5565 }
+.links .dependencyLink circle { fill: #1b7484 }
+.linkPreview.planLinkPreview :is(path,circle) { stroke: #1b7484 }
+.edgeKey .dependencyKey { border-top: 2px solid #1b7484 }
+.worktreeDetails { font-size: 12px; overflow-wrap: anywhere; margin: 10px 0; padding: 10px; border-radius: 9px; background: #f2f5f9 }
+.worktreeDetails code { user-select: text }
+.worktreeDetails .row, .worktreeSources { flex-wrap: wrap }
+.worktreeDetails .worktreePath { display: block; margin: 6px 0 8px }
+.worktreeSources { font-size: 13px; margin: 8px 0 }
+dialog:has(.worktreeApply) { position: fixed; inset: 20px 0 auto; margin: 0 auto; width: max-content }
+.worktreeApply { width: min(940px, calc(94vw - 54px)); color: #34425a }
+.worktreeApply h2 { margin-right: 28px }
+.worktreeApply p { margin: 8px 0; overflow-wrap: anywhere }
+.worktreeApply .row { flex-wrap: wrap }
+.worktreeRevisions { margin: 12px 0; color: #526379; font-size: 12px }
+.worktreePatch, .worktreeApplyStatus pre {
+  margin: 12px 0; padding: 12px; border-radius: 9px; background: #f2f5f9;
+  font: 12px/1.5 ui-monospace, monospace; overflow: auto; user-select: text;
+}
+.worktreePatch { max-height: min(53dvh, 500px); overscroll-behavior: contain }
+.worktreeApplyStatus { margin: 12px 0; font-size: 13px }
+.worktreeApplyStatus pre { color: #922b3a; background: #fff0f2; max-height: 114px; white-space: pre-wrap }
+.worktreeApply button:disabled { opacity: .5 }

@@ -1,14 +1,14 @@
-import { contextIds, type Card } from './graph.ts'
+import { contextIds, type AgentName, type Card } from './graph.ts'
 
-export function continuation(cards: Card[], parent?: Card): Pick<Card,'draft'|'settings'> {
-  if (parent?.agent) {
+export function continuation(cards: Card[], parent?: Card, available: readonly AgentName[] = ['Codex','Claude','Local']): Pick<Card,'draft'|'settings'> {
+  if (parent?.agent && available.includes(parent.agent)) {
     const agent = parent.agent
     const choice = parent.requested ?? cards.find(c => c.id === parent.parents[0])?.settings?.[agent]
     return { draft:[agent], settings:{ [agent]:choice ?? {} } }
   }
   const replies = parent?.kind === 'prompt' ? cards.filter(c => c.agent && c.parents.includes(parent.id)) : []
-  const agents = [...new Set(replies.map(c => c.agent!))]
-  return { draft:parent?.draft ?? (agents.length ? agents : ['Codex']), settings:parent?.settings }
+  const agents = [...new Set(parent?.draft ?? replies.map(c => c.agent!))].filter(agent => available.includes(agent))
+  return { draft:agents.length ? agents : ['Codex'], settings:parent?.settings }
 }
 
 export function projectPaths(draft: Card, byId: Map<string, Card>) {
