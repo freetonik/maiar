@@ -1,5 +1,7 @@
-import { busy, overview, type Card, type Session, type Project, type Asset } from './graph.ts'
-import type { WorktreeRun } from './deferred.ts'
+import { overview, type Project, type Asset } from './graph.ts'
+import { restoreLive } from './restore.ts'
+import { convertChanges, referencedTexts } from './change-texts.ts'
+import type { LegacyDiff } from './file-history.ts'
 
 type Model = { id: string; name: string; efforts: string[] }
 export const workspace: { cwd: string; name: string; catalog: Record<string, Model[]> } = import.meta.env.MAIAR_WORKSPACE
@@ -14,63 +16,95 @@ export async function liveRequest<T>(path: string, data = {}, signal?: AbortSign
 
 export const projectFiles = () => liveRequest<string[]>('/files')
 
-type OldCard = Card & { experiment?: WorktreeRun; planStep?: object }
-type OldSession = Session & { experiment?: {base?: string} }
-
-function restoreLive(project: {cards: OldCard[]; sessions: OldSession[]; groups?: Project['groups']}): Project {
-  const sessions = new Map(project.sessions.map(session => [session.id,session]))
-  return {
-    ...project,
-    sessions:project.sessions.map(({id,name,root}) => ({id,name,root})),
-    cards:project.cards.map(({experiment,planStep,...card}) => {
-      if (experiment) {
-        const { inputs,path,revision,readOnly } = experiment
-        card.worktree = {inputs,path,revision,readOnly,base:sessions.get(card.session ?? '')?.experiment?.base}
-      }
-      if (planStep && card.draft) {
-        card.runNow = false
-        const brief = sessions.get(card.session ?? '')?.root
-        if (brief && project.cards.some(c => c.id === brief)) card.refs = [...new Set([brief,...card.refs ?? []])]
-      }
-      if (busy(card)) {
-        card.run = 'Stopped'
-        card.text = 'The page closed before the reply arrived. Start a new run to try again.'
-      }
-      return card
-    }),
-  }
-}
-
 const key = 'live:' + workspace?.cwd
 const db = workspace && new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('maiar', 1)
-  request.onupgradeneeded = () => request.result.createObjectStore('projects')
-  request.onsuccess = () => resolve(request.result)
+  const request = indexedDB.open('maiar', 2)
+  let blocked = false
+  request.onupgradeneeded = () => {
+    for (const name of ['projects', 'texts']) if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name)
+  }
+  request.onblocked = () => { blocked = true; reject(new Error('Close other Maiar tabs to upgrade browser storage, then reload.')) }
+  request.onsuccess = () => {
+    if (blocked) { request.result.close(); return }
+    request.result.onversionchange = () => request.result.close()
+    resolve(request.result)
+  }
   request.onerror = () => reject(request.error)
 })
 
-export async function load() {
-  const database = await db
-  return new Promise<Project>((resolve, reject) => {
-    const request = database.transaction('projects').objectStore('projects').get(key)
-    request.onsuccess = () => {
-      // Restore existing requirement cards as ordinary prompts.
-      for (const card of request.result?.cards ?? []) {
-        if (card.kind === 'requirement') card.kind = 'prompt'
-      }
-      resolve(restoreLive(request.result ?? { cards: [], sessions: [overview] }))
-    }
+function complete(transaction: IDBTransaction) {
+  return new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve()
+    transaction.onabort = () => reject(transaction.error ?? new Error('Storage transaction failed.'))
+    transaction.onerror = () => reject(transaction.error)
+  })
+}
+
+export async function writeTexts(texts: Map<string, string>) {
+  const transaction = (await db).transaction('texts', 'readwrite')
+  for (const [id, text] of texts) transaction.objectStore('texts').put(text, [key, id])
+  await complete(transaction)
+}
+
+export async function getText(id: string) {
+  const transaction = (await db).transaction('texts')
+  return new Promise<string | undefined>((resolve, reject) => {
+    const request = transaction.objectStore('texts').get([key, id])
+    request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
+}
+
+export async function load() {
+  const database = await db
+  const project = await new Promise<Project>((resolve, reject) => {
+    const request = database.transaction('projects').objectStore('projects').get(key)
+    request.onsuccess = () => resolve(request.result ?? { cards: [], sessions: [overview] })
+    request.onerror = () => reject(request.error)
+  })
+  for (const card of project.cards) if (card.kind as string === 'requirement') card.kind = 'prompt'
+  let restored = restoreLive(project)
+  let storageFailed = false
+  const legacy = restored.cards.some(card => card.changes?.some(change => 'before' in change || 'after' in change))
+  if (legacy) {
+    try {
+      const texts = new Map<string, string>()
+      const cards = await Promise.all(restored.cards.map(async card => {
+        if (!card.changes) return card
+        const converted = await convertChanges(card.changes as LegacyDiff[])
+        for (const [id, text] of converted.texts) texts.set(id, text)
+        return { ...card, changes:converted.changes }
+      }))
+      const converted = { ...restored, cards }
+      const transaction = database.transaction(['projects', 'texts'], 'readwrite')
+      for (const [id, text] of texts) transaction.objectStore('texts').put(text, [key, id])
+      transaction.objectStore('projects').put(converted, key)
+      await complete(transaction)
+      restored = converted
+    } catch { storageFailed = true }
+  }
+  if (!storageFailed) {
+    try {
+      const refs = referencedTexts(restored.cards)
+      const transaction = database.transaction('texts', 'readwrite')
+      const store = transaction.objectStore('texts')
+      const request = store.openKeyCursor(IDBKeyRange.bound([key, ''], [key, '\uffff']))
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        if (!refs.has((cursor.key as string[])[1])) store.delete(cursor.key)
+        cursor.continue()
+      }
+      await complete(transaction)
+    } catch { /* Cleanup is best effort. */ }
+  }
+  return { project:restored, storageFailed }
 }
 
 export async function save(project: Project) {
   const transaction = (await db).transaction('projects', 'readwrite')
   transaction.objectStore('projects').put(project, key)
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onabort = () => reject(transaction.error)
-  })
+  await complete(transaction)
 }
 
 export function read(file: File) {

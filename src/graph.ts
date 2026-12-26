@@ -1,7 +1,5 @@
 import type { Excerpt } from './diff-context.ts'
 import type { LiveDiff } from './file-history.ts'
-import type { RunCheckpoints } from './checkpoints.ts'
-import type { WorktreeRun } from './deferred.ts'
 
 export type AgentName = 'Codex' | 'Claude' | 'Local'
 export type Point = { x: number; y: number }
@@ -18,7 +16,6 @@ export type Card = Point & {
   agent?: AgentName
   run?: 'Queued' | 'Running' | 'Complete' | 'Failed' | 'Stopped'
   changes?: LiveDiff[]
-  checkpoints?: RunCheckpoints
   draft?: AgentName[]
   width?: number
   settings?: Partial<Record<AgentName, ModelSettings>>
@@ -30,9 +27,6 @@ export type Card = Point & {
   refs?: string[]
   excerpt?: Excerpt
   session?: string
-  worktree?: WorktreeRun
-  runNow?: boolean
-  dependencies?: string[]
 }
 export type Session = { id: string; name: string; root?: string }
 export type Group = { id: string; name: string; members: string[]; collapsed: boolean }
@@ -47,7 +41,7 @@ export function draftWidth(width = 688) {
 export function size(card: Card) {
   switch (card.kind) {
     case 'group': return { w: 288, h: 104 }
-    case 'prompt': return card.draft ? { w: draftWidth(card.width), h: card.runNow === false ? 276 : 238 } : { w: 304, h: card.refs?.length || card.excerpt ? 209 : 158 }
+    case 'prompt': return card.draft ? { w: draftWidth(card.width), h: 238 } : { w: 304, h: card.refs?.length || card.excerpt ? 209 : 158 }
     case 'resource': return { w: 290, h: card.paths ? 83 + 25*Math.min(4,card.paths.length) : 222 }
     case 'note': return { w: 334, h: 216 }
   }
@@ -82,7 +76,7 @@ export function detailLevel(zoom: number) {
 export function inRectangle(cards: Card[], cam: Camera, a: Point, b: Point) {
   const left = (Math.min(a.x,b.x)-cam.x)/cam.zoom, right = (Math.max(a.x,b.x)-cam.x)/cam.zoom
   const top = (Math.min(a.y,b.y)-cam.y)/cam.zoom, bottom = (Math.max(a.y,b.y)-cam.y)/cam.zoom
-  return cards.filter(c => (!c.draft || c.runNow === false) && c.x <= right && c.y <= bottom &&
+  return cards.filter(c => !c.draft && c.x <= right && c.y <= bottom &&
     c.x + size(c).w >= left && c.y + size(c).h >= top).map(c => c.id)
 }
 
@@ -153,10 +147,9 @@ export function discardDraft(cards: Card[], id: string) {
 export function removeCards(cards: Card[], removed: Set<string>) {
   return cards.filter(c => !removed.has(c.id)).map(c => {
     const refs = c.refs?.some(id => removed.has(id)) ? c.refs.filter(id => !removed.has(id)) : undefined
-    const dependencies = c.dependencies?.some(id => removed.has(id)) ? c.dependencies.filter(id => !removed.has(id)) : undefined
     const excerptRemoved = c.excerpt && removed.has(c.excerpt.node)
-    if (!refs && !dependencies && !excerptRemoved) return c
-    return { ...c, ...(refs && { refs }), ...(dependencies && { dependencies }), ...(excerptRemoved && { excerpt:undefined }) }
+    if (!refs && !excerptRemoved) return c
+    return { ...c, ...(refs && { refs }), ...(excerptRemoved && { excerpt:undefined }) }
   })
 }
 
@@ -166,7 +159,7 @@ export function visible(cards: Card[], s: Session) {
   if (s.root) roots.push(s.root)
   const ids = related(cards,roots)
   const refs = new Set(cards.filter(c => ids.has(c.id) || c.session === s.id)
-    .flatMap(c => [...c.refs ?? [], ...c.dependencies ?? [], ...c.excerpt ? [c.excerpt.node] : []]))
+    .flatMap(c => [...c.refs ?? [], ...c.excerpt ? [c.excerpt.node] : []]))
   return cards.filter(c => ids.has(c.id) || c.session === s.id || refs.has(c.id))
 }
 

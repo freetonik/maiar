@@ -1,10 +1,9 @@
 import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
-import { Cpu, MessageSquare, Terminal, ChevronLeft, ChevronRight, Expand, FileText, GitBranch, GitCommitHorizontal, Layers, Link2, MoreHorizontal, Paperclip, Pencil, Plus, UserRound, X } from 'lucide-react'
+import { Cpu, MessageSquare, ChevronLeft, ChevronRight, Expand, FileText, GitBranch, Layers, Link2, MoreHorizontal, Paperclip, Pencil, Plus, UserRound, X } from 'lucide-react'
 import { siClaude, siOpenai } from 'simple-icons'
 import { contextIds, size, type detailLevel, type Card, type Asset, type Point } from './graph.ts'
 import { ExcerptChip } from './diff-lines.tsx'
 import { Preview, Formatted } from './markdown.tsx'
-import { shortCheckpoint } from './checkpoints.ts'
 
 const Transcript = lazy(() => import('./transcript.tsx'))
 
@@ -30,12 +29,12 @@ function ModelLine({ card }: { card: Card }) {
   </div>
 }
 
-export function Header({ card, displayRun }: { card: Card; displayRun?: string }) {
+export function Header({ card }: { card: Card }) {
   return <>{card.agent ? <Mark agent={card.agent}/> : card.kind === 'prompt' ?
     <span className="person"><UserRound size={15}/></span> : <Layers size={19}/>}
     <strong>{card.agent ?? (card.kind === 'prompt' ? 'You' : card.paths ? 'Project files' : 'Local files')}</strong>
     {card.draft ? <span className="draftTag"><Pencil size={12}/> Draft</span> : <time>{card.time}</time>}
-    <RunTag status={displayRun ?? card.run}/>
+    <RunTag status={card.run}/>
   </>
 }
 
@@ -92,33 +91,30 @@ type TileProps = {
   card: Card; selected: boolean; dim: boolean; included: boolean; target: boolean; level: ReturnType<typeof detailLevel>
   inspect: (card: Card) => void; expand: (card: Card, fileIndex?: number) => void
   menu: (card: Card, at: Point) => void; branch?: () => void; context?: () => void; children?: ReactNode
-  checkpoint?: string; atCheckout?: boolean; openCheckpoints?: (point: string) => void
-  displayRun?: string
 }
 
 export const Tile = memo(function Tile({ card, selected, order, dim, included, target, expand, menu, branch, stop, context, level, inspect,
-  checkpoint, atCheckout, openCheckpoints, displayRun, children }: TileProps) {
+  children }: TileProps) {
   const compact = level !== 'full'
   const label = (card.agent ?? (card.draft ? 'Draft' : card.kind === 'prompt' ? 'You' : 'File')) + ' · ' + card.title
   const promptIcon = card.draft ? <Pencil/> : <MessageSquare/>
   const icon = card.agent ? <Mark agent={card.agent}/> : card.kind === 'prompt' ? promptIcon : <Paperclip/>
   const { w, h } = size(card)
   return <article data-card={card.id} aria-label={label} title={compact ? label : undefined} style={{ left: card.x, top: card.y, width: w, height: h }}
-    className={[card.kind, card.draft ? 'draft' : '', selected ? 'selected' : '', dim ? 'dim' : '', included ? 'included' : '', target ? 'linkTarget' : '',
-      checkpoint || card.worktree?.path ? 'hasCheckpoint' : ''].join(' ')}
+    className={[card.kind, card.draft ? 'draft' : '', selected ? 'selected' : '', dim ? 'dim' : '', included ? 'included' : '', target ? 'linkTarget' : ''].join(' ')}
     onContextMenu={e => { if (!card.draft) { e.preventDefault(); menu(card, { x: e.clientX, y: e.clientY }) } }}
     onDoubleClick={e => { if (!(e.target as Element).closest('button,textarea')) { if (compact) inspect(card); else if (!card.draft) expand(card) } }}>
     {order > 0 && <span className={'selectionOrder' + (order === 1 ? ' first' : '')}>{order}</span>}
     {level === 'miniature' ? icon : compact ? <>
       <div className="row">{icon}
-        <RunTag status={displayRun ?? card.run}/>
+        <RunTag status={card.run}/>
         {card.draft ? <button className="end" onClick={() => inspect(card)}>Edit draft</button> :
           <button className="end" title="Node actions" onClick={e => menu(card, { x:e.clientX, y:e.clientY })}><MoreHorizontal/></button>}
       </div>
       <strong>{card.title}</strong>
       {card.run && <ModelLine card={card}/>}
     </> : children ?? <>
-    <div className="meta row"><Header card={card} displayRun={displayRun}/>
+    <div className="meta row"><Header card={card}/>
       <button className="end hover" title="Open node" onClick={() => expand(card)}><Expand/></button>
       <button title="Node actions" onClick={e => {
         const r = e.currentTarget.getBoundingClientRect()
@@ -129,18 +125,8 @@ export const Tile = memo(function Tile({ card, selected, order, dim, included, t
     {stop && <button className="attachment" onClick={stop}>Stop run</button>}
     {branch && <button className="branch" title="Branch from here" onClick={branch}><Plus size={18}/></button>}
     </>}
-    {card.draft && <button className={'contextPort' + (card.runNow === false ? ' dependencyPort' : '')} data-connect
-      title={card.runNow === false ? 'Drag to a prerequisite draft or worktree' : 'Drag to a node to add context'} onClick={context}>
-      <Link2 size={17}/>
-    </button>}
-    {checkpoint && !stop && <button className="checkpointBadge" data-current={atCheckout}
-      title={(atCheckout ? 'Current checkout' : 'Open checkpoint') + ' · ' + checkpoint}
-      onClick={() => openCheckpoints?.(checkpoint)}>
-      <GitCommitHorizontal size={15}/><span>{atCheckout ? 'Current checkout' : shortCheckpoint(checkpoint)}</span>
-    </button>}
-    {card.worktree?.path && <button className="checkpointBadge worktreeBadge" title="Show isolated worktree" onClick={() => expand(card)}>
-      <Terminal size={15}/><span>Worktree</span>
-    </button>}
+    {card.draft && <button className="contextPort" data-connect
+      title="Drag to a node to add context" onClick={context}><Link2 size={17}/></button>}
   </article>
 })
 

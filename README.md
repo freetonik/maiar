@@ -27,36 +27,25 @@ MAIAR_LOCAL_MODEL=your-model-id
 
 Use the port and authentication settings shown by your server. Restart Maiar and choose **Local** in the draft. This option uses Codex CLI with a local model provider and requires no ChatGPT sign-in. Maiar accepts loopback endpoints for this option. Servers that only implement Chat Completions need a Responses-compatible adapter. [oMLX setup](https://github.com/jundot/omlx) · [Codex custom providers](https://developers.openai.com/codex/config-advanced#custom-model-providers)
 
-## Run now or run later
+## Run prompts
 
-- **Run now** starts unchecked on new Live drafts. Check it to send an individual prompt. The agent edits the project folder you opened.
-- **Leave Run now unchecked** to prepare a draft. Drag its teal connector to a prerequisite draft, or use **Dependencies**. Context links pass reference material. Dependency links also determine when the agent can start and which saved code it receives.
-- **Select the deferred drafts and click Run.** Use Shift-click, Shift-drag, or the selection tool. Select any unfinished prerequisites in the same batch. Independent jobs can run in parallel. Each job gets its own worktree. A dependent job waits for all its inputs. If their changes conflict, Maiar leaves the conflict in that job’s worktree and stops that branch.
-- **Run in stages for manual approval.** Run the first group and leave later drafts unselected. Review the first results and select the next group when you are ready.
+Write a prompt, choose one or more agents, and press Enter or the send button. The agents edit the project folder you opened. Runs in the same project happen one after another. Stop ends a run and leaves its edits on disk. Drag a draft’s blue connector to another node to add it as context.
 
-## Checkpoints and worktrees
+## Coming from an earlier version
 
-A **checkpoint** is a saved picture of the project files. Maiar keeps it in local Git, including edits that you have not committed. A checkpoint leaves your branch and staging area alone. Use **Checkpoints** to save the current state or compare two saved states.
+Checkpoints and worktrees were removed. Saved canvases still open, deferred drafts become normal drafts, and dependency links become context links.
 
-A **worktree** is a separate folder containing a copy of the project at a saved revision. For example, save a checkpoint before changing the API. Open Terminal at that checkpoint to inspect the old API while your usual project folder keeps the new code.
-
-Direct runs edit your usual folder. Maiar tries to save a before and after checkpoint around each run. Deferred runs start from one checkpoint and edit separate folders. Open a result’s **Worktree** to copy its path or open macOS Terminal there.
-
-On a completed worktree result, choose **Apply to checkout**. The preview shows the full Git patch from the starting checkpoint, including prerequisite changes. Check the patch and confirm **Apply unstaged changes**. Maiar rechecks the current files before applying and leaves the staging area as it was. If the check reports a conflict, review your local edits and choose **Check again**. The patch contains the saved result. Later edits you make in the worktree stay in that folder.
-
-Checkpoints include tracked files and non-ignored untracked files. Git stores the files as Git sees them. Ignored build output, installed dependencies, and unsaved editor buffers are outside the snapshot. A worktree may need its own dependency install. The Terminal launch button uses macOS Terminal. You can copy the path and use another terminal.
+Maiar leaves old worktree folders and the Git refs under `refs/worktree/maiar/` in place. List the folders with `git worktree list`, and remove one you no longer need with `git worktree remove <path>`.
 
 ## Where your data goes
 
 | Data | Where it lives |
 | --- | --- |
 | Canvas nodes, drafts, replies, links, diffs, and dropped files | IndexedDB in your browser profile. Maiar uses the `maiar` database, with a record per absolute project path. |
-| Checkpoints and saved worktree revisions | Git objects in the project’s local repository. Maiar uses worktree-scoped refs under `refs/worktree/maiar/`. These refs do not advance your branch. |
-| Worktree files and local edits | Detached Git worktrees in your OS temporary directory, usually named `maiar-worktree-…`. Maiar leaves the folders on disk. Save any edits you want to keep before cleaning up a worktree. |
 | Subscription credentials | The Codex and Claude CLIs manage their own logins. Maiar does not store those credentials in the canvas. |
 | Local model settings and API key | Environment variables or `.env.local` in the Maiar clone. The key stays out of the web bundle and canvas. Keep it out of Git. |
 
-Maiar Live listens on `127.0.0.1` and uses a local browser connection. Maiar has no hosted canvas storage or telemetry. Clearing browser site data removes the canvas for that origin. It leaves project files, Git checkpoints, and worktrees on disk.
+Maiar Live listens on `127.0.0.1` and uses a local browser connection. Maiar has no hosted canvas storage or telemetry. Clearing browser site data removes the canvas for that origin. It leaves project files on disk.
 
 A run passes the prompt and selected reference material to the chosen agent. Attached text may be included in the prompt. Project file chips pass relative paths. The agent can read files in its checkout, including ignored files, and may send file contents or tool results to its model provider. Cloud subscription runs use the provider’s service and data terms. The **Local** option sends inference requests to the configured model server. That server and the agent CLI have their own settings and logs.
 
@@ -68,4 +57,4 @@ npm run lint
 npm run build
 ```
 
-This is a local prototype for trusted projects. Keep backups. Review agent changes before applying them. A worktree isolates Git changes from your main checkout. Agent permissions come from the agent CLI. The browser coordinates deferred runs, so keep its tab open until they finish.
+This is a local prototype for trusted projects. Commit or back up your work before running agents. Agents edit your files directly, so review the changes before committing them. Agent permissions come from the agent CLI.

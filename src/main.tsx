@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState, useRef, useEffect, useLayoutEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Check, ChevronDown, CircleHelp, Columns2, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Layers, Maximize, Minus, Paperclip, Pencil, Play, Plus, RotateCcw, Search, SquareDashedMousePointer, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, CircleHelp, Columns2, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Layers, Maximize, Minus, Paperclip, Pencil, Plus, RotateCcw, Search, SquareDashedMousePointer, Trash2, X } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './styles.css'
 import { addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, removeCards, sessionEntry, size, turn, uid, visible, zoomAt,
@@ -15,21 +15,15 @@ import { DiffContext, ExcerptChip } from './diff-lines.tsx'
 import { availableAgents, Editor, ContextPicker } from './drafts.tsx'
 import { Header, Tile, Content, FileChip } from './cards.tsx'
 import { LinkPreview, Links, MapView, usePan } from './canvas.tsx'
-import { load, save, read, liveRequest, workspace } from './store.ts'
+import { load, save, read, workspace, writeTexts } from './store.ts'
+import { convertChanges } from './change-texts.ts'
+import type { LegacyDiff } from './file-history.ts'
 import { continuation, livePrompt, projectPaths } from './live.ts'
 import { QuoteAction } from './quote.tsx'
-import { CheckoutButton, CheckoutHistory, CheckoutRun, useCheckoutHistory } from './checkpoint-ui.tsx'
-import { checkpointsByNode, historicalContext, type CheckoutStatus } from './checkpoints.ts'
-import { deferred, dependencyError, scheduleDrafts, selectedDrafts, worktreeStatus, worktreePrompt } from './deferred.ts'
-import { Dependencies, WorktreeApply, WorktreeDetails } from './worktree-ui.tsx'
-import type { LiveDiff } from './file-history.ts'
 
 type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | { card: Card; at: Point } | null
 type Modal = 'help' | 'search' | 'context' | 'discard' | { delete: string[] } | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { session: string } | null
   | { group: Group | null } | { files: History[] } | { file: History; pair: [number, number] | [string, string]; highlight?: Excerpt }
-  | { checkout: true; point?: string; compare?: [string,string] }
-  | { apply: Card }
-  | 'dependencies'
 type View = { cam: Camera; selected: string; focus: boolean }
 const CompareView = lazy(() => import('./compare-view.tsx'))
 
@@ -87,12 +81,10 @@ function ModalWindow({ children, close, anchor, cam, labelledBy }: {
   </dialog>
 }
 
-function App({ initial }: { initial: Project }) {
+function App({ initial, storageFailed }: { initial: Project; storageFailed: boolean }) {
   const [project, setProject] = useState(initial)
   const { cards, sessions, groups } = project
   const sessionCount = sessions.length - 1
-  const latest = useRef(project)
-  useLayoutEffect(() => { latest.current = project },[project])
   const [session, switchSession] = useState<Session>(() => {
     const id = new URLSearchParams(location.search).get('session')
     return sessions.find(s => s.id === id && s.root) ?? sessions[0]
@@ -115,24 +107,12 @@ function App({ initial }: { initial: Project }) {
   }, [])
   const [cam, setCam] = useState(() => initialView(session,entry))
   const runs = useRef(new Map<string,AbortController>())
-  const checkout = useCheckoutHistory()
-  const { status, refresh, settle } = checkout
-  const running = cards.some(c => !c.worktree && busy(c)) || checkout.settling > 0
-  const linkedCheckpoints = useMemo(() => {
-    const linked = checkpointsByNode(status?.checkpoints ?? [])
-    for (const card of cards) if (card.checkpoints && !linked.has(card.id)) linked.set(card.id,card.checkpoints)
-    return linked
-  }, [status?.checkpoints, cards])
-  const checkoutState = running ? 'Working' : checkout.loading ? 'Checking…' : checkout.error ? 'Unavailable'
-    : !status?.current ? 'No checkpoints' : status.dirty ? 'Local edits' : 'Current checkout'
-  const currentCheckpoint = checkoutState === 'Current checkout' ? status?.current : undefined
   const [focus, setFocus] = useState(false)
   const [trail, setTrail] = useState<{ file: History; cam: Camera; selection: string[] }>()
   const [menu, setMenu] = useState<Menu>(null)
   const [modal, setModal] = useState<Modal>(null)
-  const [launching, setLaunching] = useState(false)
   const [query, search] = useState('')
-  const [error, fail] = useState('')
+  const [error, fail] = useState(storageFailed ? 'Browser storage failed. Changes may be lost on reload.' : '')
   const [dropping, dragOver] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const byId = useMemo(() => new Map(cards.map(c => [c.id, c])), [cards])
@@ -147,7 +127,6 @@ function App({ initial }: { initial: Project }) {
   const promptRoot = root && !hidden.has(root.id) ? root : undefined
   const grouped = useMemo(() => new Set(groups?.flatMap(g => g.members)),[groups])
   const canGroup = multi && selection.every(id => !grouped.has(id) && !byId.get(id)?.draft)
-  const canRun = selection.length > 0 && selection.every(id => deferred(byId.get(id)))
   const editing = current?.draft ? current : undefined
   const diffContext = current?.excerpt && !current.omitParent
   const inputs = editing ? contextIds(editing) : []
@@ -158,9 +137,8 @@ function App({ initial }: { initial: Project }) {
   const path = useMemo(() => {
     if (matches) return new Set(matches.map(c => c.id))
     if (!focus || !current) return null
-    const graph = cards.map(c => c.dependencies?.length ? {...c,parents:[...c.parents,...c.dependencies]} : c)
-    const ids = related(graph,selection,true)
-    for (const id of related(graph,selection)) ids.add(id)
+    const ids = related(cards,selection,true)
+    for (const id of related(cards,selection)) ids.add(id)
     for (const id of ids) byId.get(id)?.refs?.forEach(ref => ids.add(ref))
     for (const [id,group] of hidden) if (ids.has(id)) ids.add(group.id)
     return ids
@@ -236,65 +214,14 @@ function App({ initial }: { initial: Project }) {
   function update(id: string, changes: Partial<Card>) {
     setProject(p => ({ ...p, cards: p.cards.map(c => c.id === id ? { ...c, ...changes } : c) }))
   }
-  async function runSelected() {
-    if (launching || !canRun) return
-    setLaunching(true)
-    setMenu(null)
-    fail('')
-    try {
-      const prepared = selectedDrafts(cards,selection)
-      let base = prepared.base
-      if (!base) {
-        const {current} = await liveRequest<CheckoutStatus>('/checkpoint')
-        if (!current) throw new Error('Maiar could not save a starting checkpoint.')
-        base = current
-        void refresh()
-      }
-      const current = latest.current
-      const {ordered,base:linked} = selectedDrafts(current.cards,selection)
-      if (linked !== prepared.base) throw new Error('The prerequisites changed. Review the selected drafts and run them again.')
-      const next = scheduleDrafts(current.cards,ordered,base)
-      const sessions = current.sessions.map(s => {
-        const first = ordered.find(card => card.session === s.id)
-        return s.id !== overview.id && !s.root && first ? {...s,root:first.id} : s
-      })
-      setProject({...current,cards:next,sessions})
-      switchSession(s => sessions.find(saved => saved.id === s.id) ?? s)
-    } catch (e) { fail(String(e)) }
-    finally { setLaunching(false) }
-  }
-  async function runIsolated(card: Card) {
-    const controller = new AbortController()
-    const spec = card.worktree!
-    runs.current.set(card.id,controller)
-    update(card.id,{run:'Running',text:'Working in a separate Git worktree…'})
-    try {
-      const {answer,error,files,actualModel,path,revision} = await liveRequest<{
-        answer?:string; error?:string; files?:LiveDiff[]; actualModel?:string; path?:string; revision?:string
-      }>('/isolated',{
-        node:card.id,base:spec.base,inputs:spec.inputs,readOnly:spec.readOnly,agent:card.agent,
-        requested:card.requested,prompt:worktreePrompt(card,byId),
-      },controller.signal)
-      update(card.id,{run:error ? 'Failed' : 'Complete',text:error ?? answer ?? '',time:now(),actualModel,changes:files,
-        worktree:{...spec,path,revision}})
-    } catch (e) {
-      update(card.id,controller.signal.aborted ? {run:'Stopped',text:'Stopped by you.'} : {run:'Failed',text:String(e)})
-    } finally { runs.current.delete(card.id) }
-  }
-  useEffect(() => {
-    for (const card of cards) {
-      if (card.worktree && !runs.current.has(card.id) && worktreeStatus(card,byId) === 'Ready') void runIsolated(card)
-    }
-  },[cards,byId])
   function branch(parent?: Card, refs: string[] = parent === current ? selection.slice(1) : [], excerpt?: Excerpt, quote?: string) {
     setTrail(undefined)
     const draft: Card = {
       id: uid(), kind: 'prompt', title: quote?.trim().slice(0,40) || 'Untitled prompt', time: now(),
       text: quote ? quotedText(quote) : '', omitParent: !!quote,
-      ...continuation(cards, parent, availableAgents), runNow:false,
+      ...continuation(cards, parent, availableAgents),
       parents: parent && !parent.draft ? [parent.id] : [], refs: refs.filter(id => id !== parent?.id), session: session.id, x: 0, y: 0, excerpt,
     }
-    if (deferred(draft)) draft.draft = draft.draft?.slice(0,1)
     const { w, h } = size(draft)
     draft.x = parent ? parent.x + size(parent).w + 72 : editing?.x ?? (innerWidth/2 - cam.x)/cam.zoom - w/2
     draft.y = parent ? parent.y + (size(parent).h - h)/2 : editing?.y ?? (innerHeight/2 - cam.y)/cam.zoom - h/2
@@ -324,15 +251,6 @@ function App({ initial }: { initial: Project }) {
   function connect(draft: Card, id?: string) {
     if (!id) { setModal('context'); return }
     setProject(p => ({ ...p, cards: p.cards.map(c => c.id === draft.id && c.draft ? addContext(c, id) : c) }))
-  }
-  function connectOnCanvas(draft: Card, id?: string) {
-    if (!deferred(draft)) return connect(draft,id)
-    if (!id) { setModal('dependencies'); return }
-    const inputs = draft.dependencies ?? []
-    if (inputs.includes(id)) return
-    const error = dependencyError(draft,id,byId)
-    if (error) fail(error)
-    else update(draft.id,{dependencies:[...inputs,id]})
   }
   function toggleContext(draft: Card, id: string) {
     if (!contextIds(draft).includes(id)) connect(draft, id)
@@ -365,21 +283,34 @@ function App({ initial }: { initial: Project }) {
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
       update(card.id, { run: 'Running', text: 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel, before, after } = await response.json()
+      const { answer, error, warning, files, actualModel } = await response.json()
+      let changes
+      try {
+        const converted = await convertChanges((files ?? []) as LegacyDiff[])
+        await writeTexts(converted.texts)
+        changes = converted.changes
+      } catch {
+        changes = ((files ?? []) as LegacyDiff[]).map(file => {
+          const change = { ...file }
+          delete change.before
+          delete change.after
+          return change
+        })
+        fail('Browser storage failed. Changes may be lost on reload.')
+      }
+      if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.' }); return }
       update(card.id, { run: error ? 'Failed' : 'Complete', text: [error || answer,warning].filter(Boolean).join('\n\n'),
-        changes: files, actualModel, time: now(), checkpoints:before || after ? {before,after} : undefined })
+        changes, actualModel, time: now() })
     } catch (e) {
       update(card.id, controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
         { run: 'Failed', text: String(e) })
     } finally {
       runs.current.delete(card.id)
-      if (controller.signal.aborted) void settle(card.id)
-      else void refresh()
     }
   }
   function send(draft: Card) {
     const text = draft.text.trim()
-    if (!text || !draft.draft || deferred(draft)) return
+    if (!text || !draft.draft) return
     let request = ''
     try { request = livePrompt(draft, byId) }
     catch (e) { fail(String(e)); return }
@@ -482,11 +413,11 @@ function App({ initial }: { initial: Project }) {
     jump: (i: number) => show(matches[i]),
     compare: (a: number, b: number) => setModal({ file: trail.file, pair: [a,b] }),
   }
-  const { connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect:connectOnCanvas, selection,
+  const { connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect, selection,
     move: (origins, delta) => setProject(p => ({ ...p, cards: moveCards(p.cards, origins, delta) })),
     selectArea: trail ? undefined : ids => {
       if (!ids.length) return
-      setSelection(prev => [...new Set([...(editing && !deferred(editing) ? [] : prev), ...ids])])
+      setSelection(prev => [...new Set([...(editing ? [] : prev), ...ids])])
       setSelecting(true)
     }, select(id, additive) {
     if (matches && navigation) {
@@ -495,8 +426,8 @@ function App({ initial }: { initial: Project }) {
       else if (i !== -1) select(id)
       return
     }
-    if (id && (additive || selecting) && (!byId.get(id)?.draft || deferred(byId.get(id)))) {
-      setSelection(ids => editing && !deferred(editing) ? [id] : ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])
+    if (id && (additive || selecting) && !byId.get(id)?.draft) {
+      setSelection(ids => editing ? [id] : ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])
     } else if (id || !focus) select(id)
     setMenu(null)
   } })
@@ -517,11 +448,6 @@ function App({ initial }: { initial: Project }) {
     else open(card)
   }, [show, open, trail])
   const actions = useCallback((card: Card, at: Point) => setMenu({ card, at }), [])
-  const openCheckpoints = useCallback((point?: string, compare?: [string,string]) => {
-    setMenu(null)
-    setModal({checkout:true,point,compare})
-    void refresh()
-  }, [refresh])
   function toggle(key: Menu) { setMenu(key === menu ? null : key) }
   function toggleFocus() {
     if (!current) select(shown.at(-1)?.id ?? '')
@@ -570,22 +496,14 @@ function App({ initial }: { initial: Project }) {
     order={multi || selecting ? selection.indexOf(c.id) + 1 : 0}
     target={targetId === c.id && selected !== c.id}
     included={inputs.includes(c.id)} dim={!!path && !path.has(c.id) && targetId !== c.id} inspect={inspect} expand={open} menu={actions}
-    checkpoint={linkedCheckpoints.get(c.id)?.after ?? linkedCheckpoints.get(c.id)?.before}
-    displayRun={c.worktree ? worktreeStatus(c,byId) : deferred(c) ? 'Deferred' : undefined}
-    atCheckout={!!currentCheckpoint && linkedCheckpoints.get(c.id)?.after === currentCheckpoint} openCheckpoints={openCheckpoints}
-    context={c.draft ? () => { select(c.id); setModal(deferred(c) ? 'dependencies' : 'context') } : undefined}
-    stop={busy(c) ? () => {
-      runs.current.get(c.id)?.abort()
-      if (c.worktree) update(c.id,{run:'Stopped',text:'Stopped by you.'})
-    } : undefined}
+    context={c.draft ? () => { select(c.id); setModal('context') } : undefined}
+    stop={busy(c) ? () => runs.current.get(c.id)?.abort() : undefined}
     branch={!anchor && current === c && !c.draft && !busy(c) ? () => branch(c) : undefined}>
     {c.draft && level === 'full' ? <Editor card={c} byId={byId} picking={editing === c && menu === 'agents'}
       activate={() => select(c.id)} update={changes => update(c.id, changes)} preview={preview}
-      historical={historicalContext(c,linkedCheckpoints,status)} openCheckpoints={openCheckpoints}
-      dependencies={() => { select(c.id); setModal('dependencies') }}
       toggle={id => toggleContext(c, id)} context={() => setModal('context')} upload={() => picker.current?.click()} tree={() => toggle('tree')}
       pick={() => { select(c.id); toggle('agents') }} send={() => send(c)} discard={() => setModal('discard')}/> : null}
-  </Tile>), [shown, selection, selecting, level, path, menu, session, sessions, targetId, open, anchor, linkedCheckpoints, status, currentCheckpoint, openCheckpoints])
+  </Tile>), [shown, selection, selecting, level, path, menu, session, sessions, targetId, open, anchor])
 
   const action = typeof menu === 'object' && menu?.card
   const actionTargets = action && (selection.includes(action.id) ? selection : [action.id])
@@ -637,14 +555,13 @@ function App({ initial }: { initial: Project }) {
         <button onClick={() => setModal({ session: '' })}><Plus/>New blank session</button>
       </div>}
     </div>
-    <CheckoutButton state={checkoutState} open={() => openCheckpoints()}/>
     {miniature && !root && <div className="overviewCount">
       {path ? path.size + ' of ' + cards.length + ' nodes in focus' : cards.length + ' nodes · ' +
         sessionCount + (sessionCount === 1 ? ' session' : ' sessions')}
     </div>}
     {root && <button className="context panel" onClick={() => changeSession(overview, root)}><ArrowLeft size={15}/>See in project</button>}
     {!layout.some(c => c.kind !== 'resource') && <div className="empty">
-      <h2>Explore {workspace.name}</h2><p>Send a prompt, or connect drafts and run them in separate worktrees.</p>
+      <h2>Explore {workspace.name}</h2><p>Send a prompt to get started.</p>
       <button className="primary" onClick={newPrompt}><Plus size={16}/>New prompt</button>
     </div>}
     <div className="options panel row">
@@ -670,8 +587,7 @@ function App({ initial }: { initial: Project }) {
         onClick={() => { select(''); setSelecting(!selecting && !multi) }}>
         {multi || selecting ? <><X size={15}/>{selection.length} selected</> : <SquareDashedMousePointer size={18}/>}
       </button>
-      {canRun && <button className="primary" disabled={launching} onClick={() => void runSelected()}><Play size={16}/>Run</button>}
-      {multi && !canRun && <button className="groupSelection" disabled={!canGroup}
+      {multi && <button className="groupSelection" disabled={!canGroup}
         title={canGroup ? 'Group selected nodes (⌘ G)' : 'Ungroup existing members before creating another group'}
         onClick={() => setModal({group:null})}>
         <Layers size={16}/>Group</button>}
@@ -681,7 +597,6 @@ function App({ initial }: { initial: Project }) {
       {(multi || selecting || editing || current?.refs?.length || diffContext) ? <div className="edgeKey row">
         <span/> {multi || selecting ? '1 · Continue' : 'Continuation'} <span/> Context
         {diffContext && <><span className="diffKey"/> Diff lines</>}
-        {(canRun || current?.dependencies?.length) ? <><span className="dependencyKey"/> Dependency</> : null}
       </div> : null}
       {!!drafts.length && <><i/><button className="trigger" onClick={() => toggle('drafts')}><Pencil size={15}/>Drafts · {drafts.length}<ChevronDown size={14}/></button></>}
       {menu === 'drafts' && <div className="popup draftList">
@@ -693,7 +608,7 @@ function App({ initial }: { initial: Project }) {
       <button onClick={() => open(action)}><Expand/>Open node</button>
       <button onClick={() => branch(action)}><GitBranch/>Branch from here</button>
       <button onClick={() => { select(action.id); setFocus(true); setMenu(null) }}><Focus/>Focus path</button>
-      {action.agent && action.run && !action.worktree && !busy(action) &&
+      {action.agent && action.run && !busy(action) &&
         <button onClick={() => retry(action)}><RotateCcw/>Run again with {action.agent}</button>}
       {peers && peers.length > 1 && <button onClick={() => { setMenu(null); setModal({ view: peers }) }}><Columns2/>Compare alternatives</button>}
       <button onClick={() => editing ? toggleContext(editing, action.id) : branch(current === action ? action : current ?? promptRoot, current === action ? [] : [action.id])}>
@@ -703,12 +618,9 @@ function App({ initial }: { initial: Project }) {
         <Trash2/>{actionTargets.length > 1 ? 'Delete ' + actionTargets.length + ' nodes' : 'Delete node'}</button>}
     </div>}
     {modal && <ModalWindow key={anchor?.id} anchor={anchor} cam={cam}
-      labelledBy={typeof modal === 'object' ? 'checkout' in modal ? 'checkpoint-heading' : 'apply' in modal ? 'apply-heading'
-        : 'delete' in modal ? 'delete-heading' : undefined : undefined}
+      labelledBy={typeof modal === 'object' && 'delete' in modal ? 'delete-heading' : undefined}
       close={() => { setModal(null); setMenu(null) }}>
-      {modal === 'dependencies' ? editing && <Dependencies card={editing} cards={cards} close={() => setModal(null)}
-        toggle={id => editing.dependencies?.includes(id) ? update(editing.id,{dependencies:editing.dependencies.filter(dep => dep !== id)}) : connectOnCanvas(editing,id)}/>
-      : modal === 'context' ? <ContextPicker draft={editing!} cards={cards} toggle={id => toggleContext(editing!, id)} close={() => setModal(null)}/>
+      {modal === 'context' ? <ContextPicker draft={editing!} cards={cards} toggle={id => toggleContext(editing!, id)} close={() => setModal(null)}/>
       : typeof modal === 'object' && 'delete' in modal ? <div className="guide">
         <h2 id="delete-heading">{deleteTargets.length > 1 ? 'Delete ' + deleteTargets.length + ' selected nodes?' : 'Delete this node?'}</h2>
         {deleteTargets.length === 1 && <p>{byId.get(deleteTargets[0])?.title}</p>}
@@ -722,7 +634,6 @@ function App({ initial }: { initial: Project }) {
       : modal === 'discard' ? <div className="guide"><h2>Discard this draft?</h2>
         <p>{editing!.title}</p>
         {cards.some(c => c.refs?.includes(selected)) && <p>This also removes its context links from other nodes.</p>}
-        {cards.some(c => c.dependencies?.includes(selected)) && <p>This removes the draft as a prerequisite for other steps.</p>}
         <div className="row">
           <button className="secondary" onClick={() => setModal(null)}>Keep draft</button>
           <button className="primary end" onClick={() => {
@@ -744,8 +655,6 @@ function App({ initial }: { initial: Project }) {
         <p>Select text in a diff or Shift-click line numbers. Choose <b>Prompt from selection</b>. Click the file and line numbers on the prompt to reopen the selection.</p>
         <p><b>Files</b> opens the checkout tree. Drag a file onto a node or select several to attach as one group. The agent receives only the paths and can read the files in the checkout.</p>
         <p><b>History</b> highlights all nodes that changed a file. Click a numbered pin to visit a change. Shift-click another to compare. Press Esc to return.</p>
-        <p><b>Checkpoints</b> shows the checkout before and after each run. Save local edits, compare two checkpoints, or open a separate Terminal worktree.</p>
-        <p>Uncheck <b>Run now</b> to keep a draft for later. Drag its teal port to a prerequisite draft. Select the deferred drafts and click <b>Run</b> to start them in worktrees.</p>
         <p><b>Drag the blue link</b> from a draft to any other node to add context. Hold at the edge to pan. Press Esc to cancel. Click Context to search or review inputs.</p>
         <p>Use × on a context chip to remove the input. Removing a parent keeps the branch link. Use + in the agent picker to run agents together.</p>
         <p><b>Enter</b> sends the draft. Shift + Enter adds a line. Unsent drafts stay in this browser.</p>
@@ -766,8 +675,6 @@ function App({ initial }: { initial: Project }) {
           setProject(p => ({...p,groups:p.groups?.filter(g => g.id !== modal.group?.id)}))
           setModal(null)
         }}/>
-      : 'checkout' in modal ? <CheckoutHistory history={checkout} state={checkoutState} running={running} byId={byId} locate={locate} point={modal.point} compare={modal.compare}/>
-      : 'apply' in modal ? <WorktreeApply key={modal.apply.id} card={modal.apply} back={() => open(modal.apply)} applied={() => void refresh()}/>
       : 'files' in modal ? <FilePicker files={modal.files} pick={follow}/>
       : 'file' in modal ? <Suspense fallback={<p>Loading versions…</p>}><CompareView file={modal.file} pair={modal.pair}/></Suspense>
       : 'session' in modal ? <form onSubmit={e => {
@@ -782,15 +689,7 @@ function App({ initial }: { initial: Project }) {
       </form> : <div className={'read' + (modal.view.length > 1 ? ' compare' : '')}>
         {modal.view.map(c => c.run ? byId.get(c.id)! : c).map(c => <section key={c.id} data-card={c.id}>
           <div className="row meta"><Header card={c}/></div>
-          {linkedCheckpoints.has(c.id) && <CheckoutRun points={linkedCheckpoints.get(c.id)!} open={openCheckpoints}/>}
-          {c.worktree?.path && <WorktreeDetails path={c.worktree.path} revision={c.worktree.revision}
-            review={c.run === 'Complete' && c.worktree.revision ? () => setModal({apply:c}) : undefined}/>}
           <Content card={c} fileIndex={modal.fileIndex} trace={i => files(c,i)}/>
-          {!!c.worktree?.inputs.length && <div className="row worktreeSources">
-            <strong>Prerequisites</strong>
-            {c.worktree.inputs.map(id => byId.get(id)).filter(card => !!card).map(card =>
-              <FileChip key={card.id} card={card} open={() => open(card)}/>)}
-          </div>}
           {c.kind === 'prompt' && <h2>Agent context · {contextIds(c).length}</h2>}
           {(c.kind === 'prompt' ? contextIds(c) : c.refs)?.map(id => c.excerpt?.node === id ?
             <div className="excerptPreview" key={id}><ExcerptChip part={c.excerpt}/><small>{c.excerpt.revision}</small>
@@ -799,7 +698,6 @@ function App({ initial }: { initial: Project }) {
           <div className="row"><button className="secondary" onClick={() => locate(c)}><Focus size={16}/>Locate</button>
             {busy(c) ? <button className="secondary end" onClick={() => {
               runs.current.get(c.id)?.abort()
-              if (c.worktree) update(c.id,{run:'Stopped',text:'Stopped by you.'})
             }}>Stop run</button> :
               shown.includes(c) && <button className="primary end" onClick={() => branch(c)}><CornerDownRight size={16}/>Continue here</button>}</div>
         </section>)}
@@ -814,7 +712,7 @@ function App({ initial }: { initial: Project }) {
 const app = createRoot(document.getElementById('root')!)
 if (workspace) {
   document.title = workspace.name + ' · Maiar Live'
-  load().then(initial => app.render(<App initial={initial}/>)).catch(() => app.render('Enable browser storage to open Maiar.'))
+  load().then(({project, storageFailed}) => app.render(<App initial={project} storageFailed={storageFailed}/>)).catch(e => app.render(e instanceof Error && e.message.includes('Close other Maiar tabs') ? e.message : 'Enable browser storage to open Maiar.'))
 } else {
   app.render(<p>Start Maiar with <code>npm run live</code>.</p>)
 }

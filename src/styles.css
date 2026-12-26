@@ -524,10 +524,6 @@ article.prompt:not(.draft) .excerptChip { position: absolute; left: 18px; bottom
 
 .workspace { left: 24px; top: 82px; padding: 8px 12px; font-size: 13px; color: #34425a; max-width: calc(100vw - 48px); white-space: nowrap }
 .workspace:hover { background: #eff5f5 }
-.checkoutDot { width: 7px; height: 7px; margin-right: 2px; border-radius: 50%; background: #99a2b0; flex-shrink: 0 }
-.checkoutDot[data-state="Current checkout"] { background: #139479 }
-.checkoutDot:is([data-state="Local edits"],[data-state="Working"]) { background: #c78826 }
-.checkoutButtonLabel { color: #11675a; padding-left: 6px; border-left: 1px solid var(--edge) }
 .workspace code { color: #626c7d; margin-left: 4px; overflow: hidden; text-overflow: ellipsis }
 .workspace ~ :is(.context,.overviewCount) { top: 128px }
 .empty button { pointer-events: auto }
@@ -577,101 +573,8 @@ article.draft { container-type: inline-size }
 .read .modelLine { overflow-wrap: anywhere; max-width: 100%; user-select: text }
 .read .modelLine span:first-child { white-space: normal }
 
-.checkpointBadge {
-  position: absolute; left: 16px; bottom: 11px; height: 26px; padding: 3px 7px;
-  color: #526379; border-radius: 7px; background: #f0f3f8;
-  font: 11px ui-monospace, monospace; gap: 5px;
-}
-.checkpointBadge:hover { background: #e4ebf6 }
-.checkpointBadge[data-current=true] { color: #11675a; background: #e0f6ee; font-family: inherit }
-.checkpointBadge[data-current=true]:hover { background: #cef0e5 }
-.full article.note.hasCheckpoint .preview { max-height: 2lh }
-.hasCheckpoint .openDiff { max-width: calc(100% - 165px) }
 .openDiff .diffLabel { overflow: hidden; text-overflow: ellipsis }
 .openDiff :is(.plus,.minus) { flex-shrink: 0 }
-:is(.miniature,.compact) .checkpointBadge {
-  width: 46px; height: 46px; left: auto; right: 12px; bottom: 12px; padding: 0; border-radius: 50%;
-}
-:is(.miniature,.compact) .checkpointBadge svg { width: 29px; height: 29px }
-:is(.miniature,.compact) .checkpointBadge span { display: none }
-.miniature .checkpointBadge { display: none }
-.miniature .checkpointBadge[data-current=true] { display: grid; width: 80px; height: 80px; place-content: center }
-.miniature .checkpointBadge[data-current=true] svg { width: 52px; height: 52px }
-.historicalContext {
-  flex: none; align-self: flex-start; font-size: 12px; padding: 4px 7px;
-  background: #fffaf0; color: #79500d; border: 1px solid #e8c879; gap: 5px;
-}
-.historicalContext code { font: 11px ui-monospace, monospace }
-.checkoutRun { flex-wrap: wrap; margin-top: 10px; color: #526379; font-size: 12px; padding-block: 4px }
-.checkoutRun button { padding: 5px 8px; background: #f0f3f8 }
-.checkoutRun button:hover { background: #e4ebf6 }
-.checkoutRun code { font: 11px ui-monospace, monospace }
-
-dialog:has(.checkoutHistory) { position: fixed; inset: 20px 0 auto; margin: 0 auto; width: max-content }
-.checkoutHistory { width: min(660px, calc(94vw - 54px)); color: #34425a }
-.checkoutHistory h2 { color: #29303b; margin-right: 26px }
-.checkoutSummary {
-  padding: 12px; border-radius: 12px; background: #f1f6f7;
-  border: 1px solid #dfe8eb; align-items: center;
-}
-.checkoutSummaryText { overflow: hidden; flex: 1 }
-.checkoutSummaryText strong { flex-wrap: wrap; font-size: 14px; color: #254e4a }
-.checkoutSummaryText code {
-  display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  margin-top: 4px; font-size: 12px; color: #546478;
-}
-.checkoutHistory button:disabled { opacity: .48 }
-.checkoutState {
-  background: #e0f6ee; color: #11675a; padding: 3px 6px; border-radius: 5px;
-  font-size: 11px; font-weight: 600; white-space: nowrap;
-}
-.checkoutState:is([data-state="Local edits"],[data-state="Working"]) { background: #fff0cc; color: #795716 }
-.checkoutState:is([data-state="Checking…"],[data-state="Unavailable"],[data-state="No checkpoints"]) { background: #e9edf4; color: #526379 }
-.checkpointTimeline {
-  list-style: none; margin: 14px 0; padding: 0; max-height: min(42dvh,350px);
-  overflow: auto; overscroll-behavior: contain;
-}
-.checkpointRow { width: 100%; text-align: left; justify-content: flex-start; min-height: 52px; gap: 10px; padding: 8px 10px }
-.checkpointRow[aria-pressed=true] { background: #e9f1fb; color: #253f67 }
-.checkpointRow > svg { color: #4a7298 }
-.checkpointRow > code { font-size: 12px; color: #526379 }
-.checkpointDescription { flex: 1; min-width: 0 }
-.checkpointDescription :is(strong,span) { display: block; overflow: hidden; text-overflow: ellipsis }
-.checkpointDescription span { font-size: 12px; color: #69788b; margin-top: 3px }
-.checkpointEmpty { padding: 14px 2px; font-size: 13px; color: #69788b }
-.checkpointFooter { gap: 8px; margin-top: 14px; flex-wrap: wrap }
-.checkpointFooter button { font-size: 13px }
-.checkpointHelp { display: block; margin-top: 12px; color: #69788b; line-height: 1.4 }
-.checkpointError {
-  margin: 12px 0; padding: 10px; border-radius: 8px; background: #ffedf0;
-  color: #972e39; font-size: 13px; overflow-wrap: anywhere;
-}
-.terminalDestination {
-  border-left: 3px solid #aad5ca; padding: 6px 10px; font-size: 13px;
-}
-.terminalDestination p { margin: 0 0 4px; font-size: inherit; color: #795716 }
-.terminalDestination code { display: block; margin-top: 4px; user-select: text; overflow-wrap: anywhere }
-.checkpointComparison { margin-top: 12px; height: min(49dvh,410px); overflow: hidden }
-.checkpointComparison > :not(.source) { flex-shrink: 0 }
-.checkpointSides { margin-bottom: 12px; align-items: end; gap: 8px }
-.checkpointSides label { flex: 1; min-width: 0; font-size: 12px; font-weight: 600 }
-.checkpointSides select {
-  display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid #dfe4ec;
-  background: #f6f8fb; border-radius: 7px; color: inherit; font: 12px ui-monospace, monospace;
-}
-.checkpointComparison .diffInfo code { min-width: 0; text-overflow: ellipsis; overflow: hidden }
-.checkpointComparison .source.unified { flex: 1; min-height: 0; overscroll-behavior: contain }
-@media (max-width: 550px) {
-  dialog:has(.checkoutHistory) { top: 12px }
-  .checkoutSummary { flex-wrap: wrap }
-  .checkoutSummaryText { flex: 1 1 100% }
-  .checkoutSummary .end { margin-left: 0 }
-  .checkpointRow { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 3px 8px }
-  .checkpointRow .checkoutState { grid-column: 2 / span 2; justify-self: start }
-  .checkpointFooter .end { margin-left: 0 }
-  .checkpointSides { flex-wrap: wrap }
-  .checkpointSides label { flex: 1 1 calc(100% - 40px) }
-}
 
 .projectTree { top: 78px; right: 24px; width: min(335px,94vw); max-height: calc(100dvh - 100px); padding: 14px }
 .projectTree .row { margin-bottom: 8px; padding-left: 4px }
@@ -701,34 +604,3 @@ article .fileGroup code { white-space: nowrap; overflow: hidden; text-overflow: 
   .projectTree { top: 60px; right: 10px }
   .options:has(.trigger) button { padding: 5px }
 }
-.dependencyRow { min-height: 34px; gap: 5px }
-.dependencyRow button { padding: 5px 7px; color: #2f4d5e; font-size: 12px; white-space: nowrap }
-.dependencyRow small { color: #6a624f; font-size: 11px }
-.runNow { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap }
-.runNow input[type=checkbox] { margin: 0; width: 14px; height: 14px; accent-color: var(--blue) }
-.draft .dependencyPort { background: #1b7484 }
-.draft .dependencyPort:hover, .connecting .selected .dependencyPort { background: #0c5b6d }
-.links .dependencyLink { stroke: #1b7484 }
-.links .dependencyLink.highlight { stroke: #0b5565 }
-.links .dependencyLink circle { fill: #1b7484 }
-.linkPreview.planLinkPreview :is(path,circle) { stroke: #1b7484 }
-.edgeKey .dependencyKey { border-top: 2px solid #1b7484 }
-.worktreeDetails { font-size: 12px; overflow-wrap: anywhere; margin: 10px 0; padding: 10px; border-radius: 9px; background: #f2f5f9 }
-.worktreeDetails code { user-select: text }
-.worktreeDetails .row, .worktreeSources { flex-wrap: wrap }
-.worktreeDetails .worktreePath { display: block; margin: 6px 0 8px }
-.worktreeSources { font-size: 13px; margin: 8px 0 }
-dialog:has(.worktreeApply) { position: fixed; inset: 20px 0 auto; margin: 0 auto; width: max-content }
-.worktreeApply { width: min(940px, calc(94vw - 54px)); color: #34425a }
-.worktreeApply h2 { margin-right: 28px }
-.worktreeApply p { margin: 8px 0; overflow-wrap: anywhere }
-.worktreeApply .row { flex-wrap: wrap }
-.worktreeRevisions { margin: 12px 0; color: #526379; font-size: 12px }
-.worktreePatch, .worktreeApplyStatus pre {
-  margin: 12px 0; padding: 12px; border-radius: 9px; background: #f2f5f9;
-  font: 12px/1.5 ui-monospace, monospace; overflow: auto; user-select: text;
-}
-.worktreePatch { max-height: min(53dvh, 500px); overscroll-behavior: contain }
-.worktreeApplyStatus { margin: 12px 0; font-size: 13px }
-.worktreeApplyStatus pre { color: #922b3a; background: #fff0f2; max-height: 114px; white-space: pre-wrap }
-.worktreeApply button:disabled { opacity: .5 }

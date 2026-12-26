@@ -62,7 +62,7 @@ export async function subscription(agent,env = process.env) {
   throw new Error('Use a subscription login. Run ' + login + ' in your terminal.')
 }
 
-export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalog,requested = {},readOnly = false}) {
+export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalog,requested = {}}) {
   signal?.throwIfAborted()
   if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Empty prompt')
@@ -71,10 +71,6 @@ export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalo
   const codex = agent !== 'Claude'
   const [bin,...args] = commands[codex ? 'Codex' : 'Claude']
   if (local) args.push(...localArgs(local))
-  if (readOnly) {
-    if (codex) args[args.indexOf('--sandbox') + 1] = 'read-only'
-    else args[args.indexOf('--tools') + 1] = 'Read,Glob,Grep'
-  }
   const {model = local?.model,effort} = requested
   const options = catalog?.[agent] ?? []
   const choice = options.find(m => m.id === model)

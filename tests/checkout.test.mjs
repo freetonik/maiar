@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { snapshot, changes, projectFiles } from '../server/checkout.mjs'
 import { fileHistories } from '../src/file-history.ts'
 import { versions } from '../src/compare-files.ts'
+import { convertChanges } from '../src/change-texts.ts'
 
 test('the tree returns tracked and untracked paths without ignored files or contents', async () => {
   const cwd = await mkdtemp(join(tmpdir(),'maiar-tree-'))
@@ -39,7 +40,9 @@ test('each live diff starts from the dirty checkout and includes new text files 
   const second = await changes(cwd,next)
   assert.match(second[0].hunks,/-first edit\n\+second edit/)
   assert.equal(git('diff','--cached','--name-only'),'')
-  const cards = [first,second].map((files,i) => ({ id:'run'+i, title:'Run '+i, changes:files }))
+  const converted = await Promise.all([first,second].map(convertChanges))
+  const texts = new Map(converted.flatMap(c => [...c.texts]))
+  const cards = converted.map(({changes},i) => ({ id:'run'+i, title:'Run '+i, changes }))
   const file = fileHistories(cards,[]).find(f=>f.path==='file.txt')
-  assert.deepEqual(versions(file).map(v=>v.text),['first edit\n','second edit\n','local work\n'])
+  assert.deepEqual(versions(file).map(v=>texts.get(v.textId)),['first edit\n','second edit\n','local work\n'])
 })

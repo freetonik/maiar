@@ -43,14 +43,14 @@ test('focus across multiple roots visits shared descendants once and ignores con
 })
 
 test('deleting selected branches removes shared descendants once and clears links on surviving nodes', () => {
-  const linked = { ...start, id:'linked', refs:[start.id,patch.id], dependencies:[suite.id], excerpt:{node:patch.id} }
-  const waiting = { ...analysis, id:'waiting', run:'Queued', worktree:{inputs:[patch.id]} }
+  const linked = { ...start, id:'linked', refs:[start.id,patch.id], excerpt:{node:patch.id} }
+  const waiting = { ...analysis, id:'waiting', run:'Queued' }
   const graph = [...cards,linked,waiting]
   const removed = related(graph,[analysis.id,suite.id])
   assert.deepEqual(removed,new Set([analysis.id,suite.id,patch.id]))
   const [kept, context, job] = removeCards(graph,removed)
   assert.equal(kept,start)
-  assert.deepEqual(context, { ...linked, refs:[start.id], dependencies:[], excerpt:undefined })
+  assert.deepEqual(context, { ...linked, refs:[start.id], excerpt:undefined })
   assert.equal(job,waiting)
 })
 

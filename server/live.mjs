@@ -5,7 +5,6 @@ import process from 'node:process'
 import { log } from 'node:console'
 import { build } from 'vite'
 import { modelCatalog } from './agents.mjs'
-import * as checkpoints from './checkpoints.mjs'
 import { createLiveHandler } from './live-server.mjs'
 
 const cwd = realpathSync(process.argv[2] ?? '.')
@@ -20,5 +19,5 @@ const bundle = await build({
 })
 const assets = new Map(bundle.output.map(file => ['/' + file.fileName, file.type === 'chunk' ? file.code : file.source]))
 assets.set('/maiar.svg', readFileSync('public/maiar.svg'))
-const server = createServer(createLiveHandler({cwd,port,assets,catalog,checkpoints}))
+const server = createServer(createLiveHandler({cwd,port,assets,catalog}))
 server.listen(port,'127.0.0.1',() => log('Maiar · direct edits · ' + cwd + '\nhttp://127.0.0.1:' + port))

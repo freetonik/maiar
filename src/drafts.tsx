@@ -1,10 +1,9 @@
 import { useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, FolderTree, GitCommitHorizontal, GitFork, Paperclip, Plus, Trash2 } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, FolderTree, Paperclip, Plus, Trash2 } from 'lucide-react'
 import { contextIds, draftWidth, type AgentName, type Card, type ModelSettings } from './graph.ts'
 import { FileChip, Header, Mark } from './cards.tsx'
 import { ExcerptChip } from './diff-lines.tsx'
 import { workspace } from './store.ts'
-import { shortCheckpoint } from './checkpoints.ts'
 
 export const availableAgents: readonly AgentName[] = ['Codex','Claude',...(workspace?.catalog.Local ? ['Local' as const] : [])]
 
@@ -37,12 +36,9 @@ type EditorProps = {
   activate: () => void; update: (changes: Partial<Card>) => void; toggle: (id: string) => void
   preview: (card: Card) => void; context: () => void; upload: () => void; pick: () => void
   send: () => void; discard: () => void; tree: () => void
-  historical?: string; openCheckpoints?: (point: string) => void
-  dependencies?: () => void
 }
 
-export function Editor({ card, byId, picking, activate, update, toggle, preview, context, upload, tree, pick, send, discard,
-  historical, openCheckpoints, dependencies }: EditorProps) {
+export function Editor({ card, byId, picking, activate, update, toggle, preview, context, upload, tree, pick, send, discard }: EditorProps) {
   const models = card.draft!
   const resize = useRef<{ x: number; width: number; scale: number } | null>(null)
   const summary = models.map(agent => {
@@ -55,25 +51,16 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
     if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.target as Element).closest('textarea,button,input,select')) activate()
   }}>
     <div className="meta row"><Header card={card}/>
-      <span className="runTag" title={card.runNow === false ? 'Runs in an isolated worktree' : 'Agent edits ' + workspace.cwd}>
-        {card.runNow === false ? 'Isolated worktree' : 'Edits current checkout'}</span>
+      <span className="runTag" title={'Agent edits ' + workspace.cwd}>Edits current checkout</span>
       <button className="end" title="Discard draft" onClick={discard}><Trash2/></button>
     </div>
-    {historical && card.runNow !== false && <button className="historicalContext" title={historical}
-      onClick={() => openCheckpoints?.(historical)}><GitCommitHorizontal size={15}/>Historical context <code>{shortCheckpoint(historical)}</code></button>}
-    {card.runNow !== false && ids.some(id => byId.get(id)?.worktree) &&
-      <span className="historicalContext">Context includes work from an isolated checkout</span>}
     <textarea id={'draft-' + card.id} aria-label="Prompt" placeholder="Describe a change, review or test…" value={card.text}
       onChange={e => update({ text: e.target.value, title: e.target.value.trim().slice(0, 40) || 'Untitled prompt' })}
       onKeyDown={e => {
-        if (card.runNow !== false && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
       }}/>
-    {card.runNow === false && <div className="dependencyRow row">
-      <button onClick={dependencies} title="Edit dependencies"><GitFork size={15}/>Dependencies · {card.dependencies?.length ?? 0}</button>
-      <small>Select this draft and click Run.</small>
-    </div>}
     <div className="contextRow row">
-      <button data-connect={card.runNow === false ? undefined : ''} title="Choose agent context" onClick={context}>Context · {ids.length}<Plus size={14}/></button>
+      <button data-connect title="Choose agent context" onClick={context}>Context · {ids.length}<Plus size={14}/></button>
       <div className="chips row">
         {ids.map(id => card.excerpt?.node === id ? <ExcerptChip key={id} part={card.excerpt} remove={() => toggle(id)}/> :
           <FileChip key={id} card={byId.get(id)!} open={() => preview(byId.get(id)!)} remove={() => toggle(id)}/>)}
@@ -86,10 +73,7 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
       <button title="Choose agents" aria-expanded={picking} className="trigger model" onClick={pick}>
         {models.map(m => <Mark key={m} agent={m}/>)}<span>{summary}</span><ChevronDown size={14}/>
       </button>
-      <label className="runNow end"><input type="checkbox" checked={card.runNow !== false} disabled={!!card.dependencies?.length}
-        title={card.dependencies?.length ? 'Remove prerequisites before running in the current checkout' : undefined}
-        onChange={e => update({runNow:e.target.checked,draft:e.target.checked ? models : models.slice(0,1)})}/>Run now</label>
-      {card.runNow !== false && <button className="send" title={'Send to ' + models.join(' + ')} disabled={!card.text.trim()} onClick={send}><ArrowUp size={21}/></button>}
+      <button className="send end" title={'Send to ' + models.join(' + ')} disabled={!card.text.trim()} onClick={send}><ArrowUp size={21}/></button>
     </div>
     <button className="resizeDraft" aria-label="Resize draft width" title="Drag to resize · Double-click to reset"
       onPointerDown={e => {
@@ -114,11 +98,11 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
         <button onClick={() => update({ draft: [m] })}><Mark agent={m}/>{m}</button>
         {models.includes(m) && <ModelPicker agent={m} value={card.settings?.[m]}
           change={settings => update({settings:{...card.settings,[m]:settings}})}/>}
-        {card.runNow !== false && <button title={models.includes(m) ? 'Selected ' + m : 'Also ask ' + m} className="multi" disabled={models.length === 1 && models[0] === m}
+        <button title={models.includes(m) ? 'Selected ' + m : 'Also ask ' + m} className="multi" disabled={models.length === 1 && models[0] === m}
           onClick={() => update({ draft: models.includes(m) ? models.filter(a => a !== m) : [...models,m] })}>
           {models.includes(m) ? <Check/> : <Plus/>}
-        </button>}</div>)}
-      <hr/><div className="row"><small>{card.runNow === false ? 'One agent per deferred draft.' : 'Use + to run agents in sequence.'}</small>
+        </button></div>)}
+      <hr/><div className="row"><small>Use + to run agents in sequence.</small>
         <button className="end multi" onClick={pick}>Done</button></div>
     </div>}
   </div>
@@ -134,7 +118,7 @@ export function ContextPicker({ draft, cards, toggle, close }: {
   options.sort((a,b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id)))
   return <div className="contextPicker">
     <h2>Agent context</h2>
-    <p>{draft.draft!.join(' + ')} · {draft.runNow === false ? 'Checked nodes and attached text go to the agent in its isolated worktree.' : 'Each provider receives the prompt, checked nodes and attached text. Agents can edit project files.'}</p>
+    <p>{draft.draft!.join(' + ')} · Each provider receives the prompt, checked nodes and attached text. Agents can edit project files.</p>
     <input autoFocus aria-label="Find context" placeholder="Find a node or file" value={query} onChange={e => search(e.target.value)}/>
     <div className="choices">
       {options.map(c => <label key={c.id} className="row">

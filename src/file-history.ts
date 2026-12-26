@@ -1,7 +1,8 @@
 import type { Card } from './graph.ts'
 
 export type FileDiff = { path: string; hunks: string; added: number; removed: number; status?: string; rename?: string }
-export type LiveDiff = FileDiff & { before: string; after: string; omitted?: string }
+export type LiveDiff = FileDiff & { beforeId?: string; afterId?: string; omitted?: string }
+export type LegacyDiff = FileDiff & { before?: string; after?: string; omitted?: string }
 
 type Step = LiveDiff & { id: string; index: number; title: string }
 export type History = { path: string; steps: Step[] }
