@@ -30,3 +30,13 @@ test('history follows renames and keeps independent saved versions', async () =>
     assert.equal(hunks ? applyPatch(texts.get(a.textId),hunks) : texts.get(a.textId),texts.get(b.textId))
   }
 })
+
+test('version ids remain stable when a middle step has no text', async () => {
+  const cards = [card('first','a.txt','zero','one'), card('middle','a.txt','','',{omitted:'Binary file changed.'}), card('last','a.txt','two','three')]
+  for (const item of cards) item.changes = (await convertChanges(item.changes)).changes
+  const [history] = fileHistories(cards)
+  const choices = versions(history)
+  assert.deepEqual(history.steps.map(step => step.id),['first','middle','last'])
+  assert.equal(choices.some(choice => choice.id === 'middle'),false)
+  assert.equal(choices.find(choice => choice.id === 'last').step.id,'last')
+})

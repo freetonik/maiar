@@ -6,11 +6,11 @@ import { compareFiles, versions } from './compare-files.ts'
 import { getText } from './store.ts'
 import type { History } from './file-history.ts'
 
-export default function CompareView({ file, pair }: { file: History; pair: [number, number] | [string, string] }) {
+export default function CompareView({ file, pair }: { file: History; pair: [string, string] }) {
   const { highlight } = useContext(DiffContext)!
   const choices = useMemo(() => versions(file), [file])
   const [[a,b], set] = useState<[number,number]>(() => {
-    const resolve = (id: number | string) => typeof id === 'number' ? id : choices.findIndex(v => v.id === id)
+    const resolve = (id: string) => choices.findIndex(v => v.id === id)
     return [resolve(pair[0]), resolve(pair[1])]
   })
   const first = choices[a]?.textId, second = choices[b]?.textId
@@ -29,7 +29,7 @@ export default function CompareView({ file, pair }: { file: History; pair: [numb
   }, [first, second, key])
   if (!choices[a] || !choices[b]) return <div className="read"><section data-card={highlight?.node}>
     <h2>{file.path}</h2>
-    <p>A version in this comparison is no longer available.</p>
+    <p>{pair.some(id => file.steps.some(step => step.id === id && step.omitted)) ? 'This version has no text to compare.' : 'A version in this comparison is no longer available.'}</p>
     {highlight && <div className="excerptPreview"><small>{highlight.revision}</small>
       <pre className="source">{highlight.text}</pre></div>}
   </section></div>

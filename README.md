@@ -4,16 +4,48 @@ Maiar is an experimental canvas for working with coding agents. Put prompts, rep
 
 ## Get started
 
-Use Node.js 24 or newer and a recent Git. From the Maiar clone, install dependencies and pass the root of the Git project you want agents to work on.
+You need Node.js 24 or newer, a recent Git, and at least one agent: Codex CLI, Claude Code, or a [local model](#use-omlx-or-another-local-responses-endpoint).
+
+1. Install dependencies in the Maiar clone. Run this again if you move the clone to another operating system.
+
+   ```sh
+   npm ci
+   ```
+
+2. Sign in to the agent you want to use. Maiar only checks the login for the agent you run.
+
+   ```sh
+   codex login
+   claude auth login --claudeai
+   ```
+
+3. Start Maiar with the full path of the Git project you want agents to work on.
+
+   ```sh
+   npm run live -- /absolute/path/to/your/project
+   ```
+
+4. Open [http://127.0.0.1:4173/](http://127.0.0.1:4173/). Use this exact address. Maiar rejects others, including `localhost`.
+
+Keep the terminal and the browser tab open while agents run. Press Ctrl+C in the terminal to stop Maiar and any running agent. Press it again to stop at once.
+
+### Use another port
+
+Set `MAIAR_PORT` to run on another port, for example to open two projects at once:
 
 ```sh
-npm ci
-npm run live -- /absolute/path/to/your/project
+MAIAR_PORT=4180 npm run live -- /absolute/path/to/another/project
 ```
 
-Open [Maiar Live](http://127.0.0.1:4173/). Give each draft an agent using the picker. Install Codex CLI or Claude Code if you want to use that provider. Sign in with `codex login` or `claude auth login --claudeai` for subscription runs. Maiar only checks the login for the agent you run.
+You can also set it in `.env.local`. Each port has its own canvas because browsers store data per address.
 
-Keep the terminal open while you use Maiar. Press Ctrl+C in that terminal to stop it.
+### Start from the project folder
+
+You can also run Maiar from inside your project. This way of starting does not read `.env.local`.
+
+```sh
+node /path/to/maiar/server/live.mjs .
+```
 
 ### Use oMLX or another local Responses endpoint
 
@@ -29,11 +61,13 @@ Use the port and authentication settings shown by your server. Restart Maiar and
 
 ## Run prompts
 
-Write a prompt, choose one or more agents, and press Enter or the send button. The agents edit the project folder you opened. Runs in the same project happen one after another. Stop ends a run and leaves its edits on disk. Drag a draft’s blue connector to another node to add it as context.
+Write a prompt, choose one or more agents, and press Enter or the send button. The agents edit the project folder you opened. Runs in the same project happen one after another. Stop ends a run, leaves its edits on disk and shows them in the result’s Diff. Closing the tab also stops runs, but their diff is not saved. Binary files and files over 1 MiB are listed in Diff without their contents. Drag a draft’s blue connector to another node to add it as context.
 
 ## Coming from an earlier version
 
 Checkpoints and worktrees were removed. Saved canvases still open, deferred drafts become normal drafts, and dependency links become context links.
+
+The first time you open this version, it upgrades the canvas data in your browser. Close other Maiar tabs first. Older versions cannot open the data afterwards. Results no longer show which worktree they came from, so save any worktree changes you still need before upgrading.
 
 Maiar leaves old worktree folders and the Git refs under `refs/worktree/maiar/` in place. List the folders with `git worktree list`, and remove one you no longer need with `git worktree remove <path>`.
 

@@ -27,6 +27,6 @@ export default function Changes({ card, index, select, trace }: {
       <code className="end">{revision}</code>
     </div>
     {'omitted' in file && typeof file.omitted === 'string' && <p>{file.omitted}</p>}
-    <DiffLines key={file.path} rows={diffRows(file.hunks)} source={{ node: id, index, path: file.path, revision }}/>
+    {!file.omitted && <DiffLines key={file.path} rows={diffRows(file.hunks)} source={{ node: id, index, path: file.path, revision }}/>}
   </div>
 }

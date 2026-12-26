@@ -3,18 +3,20 @@ import { allowed, runAgent, subscription } from './agents.mjs'
 import { snapshot, changes, projectFiles } from './checkout.mjs'
 
 const types = { '.js':'text/javascript', '.css':'text/css', '.html':'text/html', '.woff2':'font/woff2', '.svg':'image/svg+xml' }
-const endpoints = new Set(['/agent','/files'])
+const endpoints = new Set(['/agent','/files','/stop'])
 
 export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscription,runAgent} }) {
   let previous = Promise.resolve()
+  const runs = new Map()
   function queue(task) {
     const result = previous.then(task)
     previous = result.catch(() => {})
     return result
   }
-  async function run({agent,prompt,requested},signal) {
-    try { await agents.subscription(agent) }
-    catch (e) { return {error:e.message} }
+  async function run({agent,prompt,requested},entry) {
+    const { signal } = entry.abort
+    try { await agents.subscription(agent,undefined,signal) }
+    catch (e) { return entry.stopped ? {stopped:true} : {error:e.message} }
     signal.throwIfAborted()
     let start, reply, error, files
     const warnings = []
@@ -23,10 +25,12 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     signal.throwIfAborted()
     try { reply = await agents.runAgent({agent,prompt,cwd,signal,catalog,requested}) }
     catch (e) { error = e.message }
-    if (start && !signal.aborted) {
+    const stopped = entry.stopped && !reply
+    if (start && (!signal.aborted || stopped) && !entry.disconnected) {
       try { files = await changes(cwd,start) }
       catch (e) { warnings.push('Cannot show changes. ' + e.message) }
     }
+    if (stopped) return {stopped:true,warning:warnings.join('\n') || undefined,files}
     return { ...reply,error,warning:warnings.join('\n') || undefined,files }
   }
 
@@ -41,7 +45,8 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     }
     if (!endpoints.has(path) || !allowed(req,port)) return res.writeHead(403).end()
     const abort = new globalThis.AbortController()
-    res.on('close',() => abort.abort())
+    let entry
+    res.on('close',() => { if (!res.writableEnded) { if (entry) entry.disconnected = true; abort.abort() } })
     const json = result => {
       if (res.destroyed) return
       if (!res.headersSent) res.writeHead(200,{'Content-Type':'application/json'})
@@ -59,16 +64,33 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
       const { project,node,prompt } = request
       if (project !== cwd) return res.writeHead(409).end('The project changed. Reload before sending.')
       if (path === '/files') return json(await projectFiles(cwd))
-      if (typeof prompt !== 'string' || !prompt.trim()) return res.writeHead(400).end('Empty prompt')
       if (node !== undefined && (typeof node !== 'string' || !node || node.length > 128)) {
         return res.writeHead(400).end('Invalid canvas node ID.')
       }
-      json(await queue(async () => {
-        abort.signal.throwIfAborted()
+      if (path === '/stop') {
+        if (typeof node !== 'string' || !node) return res.writeHead(400).end('Invalid canvas node ID.')
+        const active = runs.get(node)
+        if (active) {
+          active.stopped = true
+          active.abort.abort()
+          if (!active.started) active.resolve({stopped:true})
+        }
+        return json({})
+      }
+      if (typeof prompt !== 'string' || !prompt.trim()) return res.writeHead(400).end('Empty prompt')
+      entry = {abort,started:false,stopped:false,disconnected:false}
+      if (node !== undefined) runs.set(node,entry)
+      const stopped = new Promise(resolve => { entry.resolve = resolve })
+      const queued = queue(async () => {
+        if (entry.stopped || abort.signal.aborted) return {stopped:true}
+        entry.started = true
         res.writeHead(200,{'Content-Type':'application/json'})
         res.flushHeaders()
-        return run(request,abort.signal)
-      }))
+        try { return await run(request,entry) }
+        catch (e) { if (entry.stopped) return {stopped:true}; throw e }
+      })
+      try { json(await Promise.race([queued,stopped])) }
+      finally { if (node !== undefined && runs.get(node) === entry) runs.delete(node) }
     } catch (e) {
       if (res.destroyed) return
       if (res.headersSent) json({error:e.message})

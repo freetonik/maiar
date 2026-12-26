@@ -6,6 +6,14 @@ import { join } from 'node:path'
 import { runAgent, allowed, subscription } from '../server/agents.mjs'
 import { localProvider } from '../server/local-provider.mjs'
 
+async function running(pid) {
+  try { process.kill(pid,0) } catch (e) { if (e.code === 'ESRCH') return false; throw e }
+  try {
+    const { readFile } = await import('node:fs/promises')
+    return (await readFile('/proc/' + pid + '/stat','utf8')).split(' ')[2] !== 'Z'
+  } catch { return true }
+}
+
 test('only same-origin JSON posts to the loopback server can start a run', () => {
   const headers = { host:'127.0.0.1:4173', origin:'http://127.0.0.1:4173', 'content-type':'application/json' }
   const check = (changes,method='POST') => allowed({ method, headers:{ ...headers,...changes } },4173)
@@ -96,5 +104,125 @@ test('local endpoint configuration requires a model and a credential-free loopba
   assert.throws(() => localProvider({MAIAR_LOCAL_BASE_URL:'http://127.0.0.1:8000/v1'}),/MAIAR_LOCAL_MODEL/)
   for (const base of ['https://example.com/v1','http://key@127.0.0.1/v1','http://localhost/v1?key=x']) {
     assert.throws(() => localProvider({MAIAR_LOCAL_BASE_URL:base,MAIAR_LOCAL_MODEL:'model'}),/loopback/)
+  }
+})
+
+test('stopping kills stubborn process groups and settles even when an escaped child holds pipes', async () => {
+  const { readFile, rm } = await import('node:fs/promises')
+  const cwd = await mkdtemp(join(tmpdir(),'maiar-stop-'))
+  const cli = join(cwd,'codex')
+  await writeFile(cli,`#!/usr/bin/env node
+const {spawn} = require('node:child_process')
+const {writeFileSync} = require('node:fs')
+process.on('SIGTERM', () => {})
+const member = spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{}); setInterval(()=>{},1000)"],{stdio:'ignore'})
+const escaped = spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:['ignore',process.stdout,process.stderr]})
+writeFileSync('pids', JSON.stringify([process.pid,member.pid,escaped.pid]))
+setInterval(()=>{},1000)
+`,{mode:0o700})
+  const controller = new AbortController()
+  const pending = runAgent({agent:'Codex',prompt:'wait',cwd,signal:controller.signal,env:{PATH:cwd + ':' + process.env.PATH}})
+  let pids
+  try {
+    for (let i=0;i<100;i++) {
+      try { pids = JSON.parse(await readFile(join(cwd,'pids'),'utf8')); break } catch { await new Promise(resolve => setTimeout(resolve,30)) }
+    }
+    assert.ok(pids)
+    // Give the group member time to install its signal handler.
+    await new Promise(resolve => setTimeout(resolve,200))
+    const start = Date.now()
+    controller.abort()
+    await assert.rejects(pending,/Stopped/)
+    assert.ok(Date.now() - start >= 2800 && Date.now() - start < 6000)
+    for (const pid of pids.slice(0,2)) {
+      let alive = true
+      for (let i=0;i<100;i++) {
+        if (!await running(pid)) { alive = false; break }
+        await new Promise(resolve => setTimeout(resolve,30))
+      }
+      assert.equal(alive,false,'process ' + pid + ' survived')
+    }
+  } finally {
+    controller.abort()
+    for (const pid of pids ?? []) { try { process.kill(pid,'SIGKILL') } catch {} }
+    await pending.catch(() => {})
+    await rm(cwd,{recursive:true,force:true})
+  }
+})
+
+test('login check aborts promptly', async () => {
+  const { rm } = await import('node:fs/promises')
+  const cwd = await mkdtemp(join(tmpdir(),'maiar-login-'))
+  try {
+    await writeFile(join(cwd,'codex'),'#!/usr/bin/env node\nsetInterval(()=>{},1000)\n',{mode:0o700})
+    const controller = new AbortController()
+    const pending = subscription('Codex',{PATH:cwd + ':' + process.env.PATH},controller.signal)
+    controller.abort()
+    await assert.rejects(pending,e => e.name === 'AbortError')
+  } finally { await rm(cwd,{recursive:true,force:true}) }
+})
+
+test('SIGINT waits for agent shutdown and exits with code 130', async () => {
+  const { spawn } = await import('node:child_process')
+  const { readFile, rm } = await import('node:fs/promises')
+  const { pathToFileURL } = await import('node:url')
+  const cwd = await mkdtemp(join(tmpdir(),'maiar-signal-'))
+  await writeFile(join(cwd,'codex'),`#!/usr/bin/env node
+process.on('SIGTERM',()=>{})
+require('node:fs').writeFileSync('pid',String(process.pid))
+setInterval(()=>{},1000)
+`,{mode:0o700})
+  const moduleUrl = pathToFileURL(join(process.cwd(),'server/agents.mjs')).href
+  const script = `import {runAgent,wireAgentShutdown} from ${JSON.stringify(moduleUrl)}
+wireAgentShutdown()
+runAgent({agent:'Codex',prompt:'wait',cwd:process.cwd()}).catch(()=>{})`
+  const child = spawn(process.execPath,['--input-type=module','-e',script],{cwd,env:{...process.env,PATH:cwd + ':' + process.env.PATH},stdio:'ignore'})
+  const exited = new Promise(resolve => child.once('exit',(code,signal) => resolve({code,signal})))
+  let pid
+  try {
+    for (let i=0;i<100;i++) {
+      try { pid = Number(await readFile(join(cwd,'pid'),'utf8')); break } catch { await new Promise(resolve => setTimeout(resolve,30)) }
+    }
+    assert.ok(pid)
+    child.kill('SIGINT')
+    assert.deepEqual(await exited,{code:130,signal:null})
+    assert.throws(() => process.kill(pid,0),{code:'ESRCH'})
+  } finally {
+    child.kill('SIGKILL')
+    if (pid) { try { process.kill(pid,'SIGKILL') } catch {} }
+    await exited
+    await rm(cwd,{recursive:true,force:true})
+  }
+})
+
+test('stopping kills a group member after its leader exits', async () => {
+  const { readFile, rm } = await import('node:fs/promises')
+  const cwd = await mkdtemp(join(tmpdir(),'maiar-member-'))
+  await writeFile(join(cwd,'codex'),`#!/usr/bin/env node
+const {spawn} = require('node:child_process')
+spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{}); require('node:fs').writeFileSync('ready',String(process.pid)); setInterval(()=>{},1000)"],{stdio:'ignore'})
+setInterval(()=>{},1000)
+`,{mode:0o700})
+  const controller = new AbortController()
+  const pending = runAgent({agent:'Codex',prompt:'wait',cwd,signal:controller.signal,env:{PATH:cwd + ':' + process.env.PATH}})
+  let pid
+  try {
+    for (let i=0;i<100;i++) {
+      try { pid = Number(await readFile(join(cwd,'ready'),'utf8')); break } catch { await new Promise(resolve => setTimeout(resolve,30)) }
+    }
+    assert.ok(pid)
+    controller.abort()
+    await assert.rejects(pending,/Stopped/)
+    let alive = true
+    for (let i=0;i<100;i++) {
+      if (!await running(pid)) { alive = false; break }
+      await new Promise(resolve => setTimeout(resolve,30))
+    }
+    assert.equal(alive,false)
+  } finally {
+    controller.abort()
+    if (pid) { try { process.kill(pid,'SIGKILL') } catch {} }
+    await pending.catch(() => {})
+    await rm(cwd,{recursive:true,force:true})
   }
 })

@@ -130,3 +130,39 @@ test('a run still answers with a warning when its starting checkout cannot be re
   assert.match(result.warning,/starting checkout/)
   assert.equal(result.files,undefined)
 })
+
+test('stop returns partial changes, cancels queued work, and leaves the queue waiting', async t => {
+  const started = Promise.withResolvers(), aborted = Promise.withResolvers(), settle = Promise.withResolvers()
+  const calls = []
+  const { start,post } = await fixture(t,{agents:{runAgent:async ({cwd,signal,prompt}) => {
+    calls.push(prompt)
+    if (prompt === 'first') {
+      await writeFile(join(cwd,'working.txt'),'partial\n')
+      started.resolve()
+      await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}))
+      aborted.resolve()
+      await settle.promise
+      throw new Error('aborted')
+    }
+    return {answer:'done'}
+  }}})
+  const first = start('/agent',{prompt:'first',node:'first'})
+  await started.promise
+  const queued = start('/agent',{prompt:'queued',node:'queued'})
+  await sleep(10)
+  await post('/stop',{node:'queued'})
+  assert.deepEqual(JSON.parse((await queued.done).body),{stopped:true})
+  await post('/stop',{node:'first'})
+  await aborted.promise
+  const next = start('/agent',{prompt:'next',node:'next'})
+  await sleep(10)
+  assert.deepEqual(calls,['first'])
+  settle.resolve()
+  const result = JSON.parse((await first.done).body)
+  assert.equal(result.stopped,true)
+  assert.equal(result.error,undefined)
+  assert.equal(result.files[0].after,'partial\n')
+  await next.done
+  assert.deepEqual(calls,['first','next'])
+  assert.deepEqual(await post('/stop',{node:'first'}),{})
+})

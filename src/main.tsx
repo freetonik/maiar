@@ -23,7 +23,7 @@ import { QuoteAction } from './quote.tsx'
 
 type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | { card: Card; at: Point } | null
 type Modal = 'help' | 'search' | 'context' | 'discard' | { delete: string[] } | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { session: string } | null
-  | { group: Group | null } | { files: History[] } | { file: History; pair: [number, number] | [string, string]; highlight?: Excerpt }
+  | { group: Group | null } | { files: History[] } | { file: History; pair: [string, string]; highlight?: Excerpt }
 type View = { cam: Camera; selected: string; focus: boolean }
 const CompareView = lazy(() => import('./compare-view.tsx'))
 
@@ -107,6 +107,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   }, [])
   const [cam, setCam] = useState(() => initialView(session,entry))
   const runs = useRef(new Map<string,AbortController>())
+  const stopping = useRef(new Set<string>())
   const [focus, setFocus] = useState(false)
   const [trail, setTrail] = useState<{ file: History; cam: Camera; selection: string[] }>()
   const [menu, setMenu] = useState<Menu>(null)
@@ -208,7 +209,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   }
   function newSession(name: string, entry?: string) {
     const next = { id: uid(), name, root: entry }
-    setProject({ ...project, sessions: [...sessions, next] })
+    setProject(p => ({ ...p, sessions: [...p.sessions, next] }))
     changeSession(next, entry ? byId.get(entry) : undefined)
   }
   function update(id: string, changes: Partial<Card>) {
@@ -265,13 +266,28 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   function removeNodes(ids: string[], doomed: Set<string>) {
     for (const gone of doomed) runs.current.get(gone)?.abort()
     const parent = ids.length === 1 ? byId.get(ids[0])?.parents.find(p => !doomed.has(p)) : undefined
-    const updated = sessions.map(s => s.root && doomed.has(s.root) ? { ...s, root: undefined } : s)
+    const detach = (list: Session[]) => list.map(s => s.root && doomed.has(s.root) ? { ...s, root: undefined } : s)
+    const updated = detach(sessions)
     setTrail(undefined)
-    setProject(p => ({ cards:removeCards(p.cards,doomed), sessions:updated, groups:remainingGroups(p.groups,doomed) }))
+    setProject(p => ({ cards:removeCards(p.cards,doomed), sessions:detach(p.sessions), groups:remainingGroups(p.groups,doomed) }))
     switchSession(updated.find(s => s.id === session.id) ?? overview)
     select(parent && !hidden.has(parent) ? parent : '')
     setModal(null)
     setMenu(null)
+  }
+  async function stop(id: string) {
+    const controller = runs.current.get(id)
+    if (!controller || stopping.current.has(id)) return
+    // A queued run has no changes to wait for.
+    if (byId.get(id)?.run === 'Queued') return controller.abort()
+    stopping.current.add(id)
+    update(id, { text:'Stopping…' })
+    try {
+      const response = await fetch('/stop', { method:'POST', headers:{ 'Content-Type':'application/json' },
+        // Queued runs can hold every browser connection. Fall back to closing this one.
+        body:JSON.stringify({ project:workspace.cwd, node:id }), signal:AbortSignal.timeout(3000) })
+      if (!response.ok) throw new Error('Stop failed')
+    } catch { controller.abort() }
   }
   async function run(card: Card, prompt: string) {
     const controller = new AbortController()
@@ -282,8 +298,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         body: JSON.stringify({ agent: card.agent, prompt, project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
-      update(card.id, { run: 'Running', text: 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel } = await response.json()
+      update(card.id, { run: 'Running', text: stopping.current.has(card.id) ? 'Stopping…' : 'Working in the checkout…' })
+      const { answer, error, warning, files, actualModel, stopped } = await response.json()
       let changes
       try {
         const converted = await convertChanges((files ?? []) as LegacyDiff[])
@@ -299,13 +315,14 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         fail('Browser storage failed. Changes may be lost on reload.')
       }
       if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.' }); return }
-      update(card.id, { run: error ? 'Failed' : 'Complete', text: [error || answer,warning].filter(Boolean).join('\n\n'),
+      update(card.id, { run: stopped ? 'Stopped' : error ? 'Failed' : 'Complete', text: [stopped ? 'Stopped by you.' : error || answer,warning].filter(Boolean).join('\n\n'),
         changes, actualModel, time: now() })
     } catch (e) {
       update(card.id, controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
         { run: 'Failed', text: String(e) })
     } finally {
       runs.current.delete(card.id)
+      stopping.current.delete(card.id)
     }
   }
   function send(draft: Card) {
@@ -315,10 +332,10 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     try { request = livePrompt(draft, byId) }
     catch (e) { fail(String(e)); return }
     const [prompt, ...results] = turn(cards, draft, text, draft.refs ?? [], draft.draft)
-    const next = [...cards.map(c => c === draft ? prompt : c), ...results]
-    const updated = sessions.map(s => s.id === draft.session && !s.root && s.id !== overview.id ? { ...s, root: prompt.id } : s)
+    const root = (s: Session) => s.id === draft.session && !s.root && s.id !== overview.id ? { ...s, root: prompt.id } : s
+    const updated = sessions.map(root)
     if (session.id === draft.session) switchSession(updated.find(s => s.id === session.id)!)
-    setProject({ ...project, cards: next, sessions: updated })
+    setProject(p => ({ ...p, cards: [...p.cards.map(c => c.id === draft.id ? prompt : c), ...results], sessions: p.sessions.map(root) }))
     for (const result of results) void run(result, request)
     select(results[0].id)
     const view = frame([prompt, ...results])
@@ -330,7 +347,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const parent = byId.get(card.parents[0])!
     const [,result] = turn(cards, parent, parent.text, parent.refs ?? [], [card.agent])
     void run(result, livePrompt(parent,byId))
-    setProject({ ...project, cards: [...cards, result] })
+    setProject(p => ({ ...p, cards: [...p.cards, result] }))
     setMenu(null)
     if (card.id === session.root) changeSession(overview)
     setCam(frame([card, result]))
@@ -411,7 +428,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   const navigation = trail && matches && {
     file: trail.file, index,
     jump: (i: number) => show(matches[i]),
-    compare: (a: number, b: number) => setModal({ file: trail.file, pair: [a,b] }),
+    compare: (a: number, b: number) => setModal({ file: trail.file, pair: [trail.file.steps[a].id,trail.file.steps[b].id] }),
   }
   const { connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect, selection,
     move: (origins, delta) => setProject(p => ({ ...p, cards: moveCards(p.cards, origins, delta) })),
@@ -497,7 +514,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     target={targetId === c.id && selected !== c.id}
     included={inputs.includes(c.id)} dim={!!path && !path.has(c.id) && targetId !== c.id} inspect={inspect} expand={open} menu={actions}
     context={c.draft ? () => { select(c.id); setModal('context') } : undefined}
-    stop={busy(c) ? () => runs.current.get(c.id)?.abort() : undefined}
+    stop={busy(c) ? () => void stop(c.id) : undefined}
     branch={!anchor && current === c && !c.draft && !busy(c) ? () => branch(c) : undefined}>
     {c.draft && level === 'full' ? <Editor card={c} byId={byId} picking={editing === c && menu === 'agents'}
       activate={() => select(c.id)} update={changes => update(c.id, changes)} preview={preview}
@@ -637,7 +654,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <div className="row">
           <button className="secondary" onClick={() => setModal(null)}>Keep draft</button>
           <button className="primary end" onClick={() => {
-            setProject({ ...project, cards: discardDraft(cards, selected) })
+            setProject(p => ({ ...p, cards: discardDraft(p.cards, selected) }))
             select(hidden.has(editing!.parents[0]) ? '' : editing!.parents[0] ?? '')
             setModal(null)
           }}>Discard draft</button>
@@ -696,9 +713,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
               <pre className="source">{c.excerpt.text}</pre></div> :
             <FileChip key={id} card={byId.get(id)!} open={() => preview(byId.get(id)!)}/>)}
           <div className="row"><button className="secondary" onClick={() => locate(c)}><Focus size={16}/>Locate</button>
-            {busy(c) ? <button className="secondary end" onClick={() => {
-              runs.current.get(c.id)?.abort()
-            }}>Stop run</button> :
+            {busy(c) ? <button className="secondary end" onClick={() => void stop(c.id)}>Stop run</button> :
               shown.includes(c) && <button className="primary end" onClick={() => branch(c)}><CornerDownRight size={16}/>Continue here</button>}</div>
         </section>)}
       </div>}
