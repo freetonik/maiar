@@ -1,7 +1,9 @@
 import type { Excerpt } from './diff-context.ts'
 import type { LiveDiff } from './file-history.ts'
 
-export type AgentName = 'Codex' | 'Claude' | 'Local'
+export type AgentName = 'Codex' | 'Claude' | 'Antigravity' | 'Local'
+// Retain the stored Local ID for existing canvas nodes.
+export const agentLabel = (agent: string) => agent === 'Local' ? 'Pi' : agent
 export type Point = { x: number; y: number }
 export type Camera = Point & { zoom: number }
 export type Asset = { name: string; url: string; type: string }
@@ -25,7 +27,7 @@ export type Card = Point & {
   explore?: boolean
   startedAt?: number
   customTitle?: boolean
-  snippet?: {path:string; start:number; end:number}
+  snippet?: {path:string; start:number; end:number; diffLabel?:string}
   omitParent?: boolean
   files?: Asset[]
   paths?: string[]

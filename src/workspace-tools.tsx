@@ -21,8 +21,8 @@ export function GitStatus({open}: {open: () => void}) {
     window.addEventListener('focus',refresh)
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus',refresh) }
   },[])
-  return <button className="workspace panel row" title="View all working tree changes" onClick={open}>
-    <GitBranch size={15}/>{status ? <><span>{status.branch}</span><b>{status.dirty ? status.dirty + ' changed' : 'Clean'}</b></> : 'Git unavailable'}
+  return <button className="workspace row" title={status ? status.branch+' · View all working tree changes' : 'Git unavailable'} onClick={open}>
+    <GitBranch size={15}/>{status ? <><span>{status.branch}</span><b>{status.dirty ? status.dirty : 'Clean'}</b></> : <span>Git unavailable</span>}
   </button>
 }
 

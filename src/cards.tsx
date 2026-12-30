@@ -1,17 +1,20 @@
 import { lazy, memo, useEffect, Suspense, useState, type ReactNode } from 'react'
-import { Cpu, MessageSquare, ChevronLeft, ChevronRight, Expand, FileText, GitBranch, Layers, Link2, MoreHorizontal, Paperclip, Pencil, Plus, UserRound, X } from 'lucide-react'
-import { siClaude, siOpenai } from 'simple-icons'
-import { contextIds, size, type detailLevel, type Card, type Asset, type Point } from './graph.ts'
+import { MessageSquare, ChevronLeft, ChevronRight, Expand, FileText, GitBranch, Layers, Link2, MoreHorizontal, Paperclip, Pencil, Plus, UserRound, X } from 'lucide-react'
+import { siClaude, siGooglegemini, siOpenai } from 'simple-icons'
+import { agentLabel, contextIds, size, type detailLevel, type Card, type Asset, type Point } from './graph.ts'
 import { ExcerptChip } from './diff-lines.tsx'
 import { Preview, Formatted } from './markdown.tsx'
 
 const Transcript = lazy(() => import('./transcript.tsx'))
 
 export function Mark({ agent }: { agent: NonNullable<Card['agent']> }) {
-  if (agent === 'Local') return <Cpu size={22} aria-hidden="true"/>
-  const logo = agent === 'Claude' ? siClaude : siOpenai
+  // Monochrome Pi mark from https://pi.dev/
+  if (agent === 'Local') return <svg width="22" height="22" viewBox="0 0 560 560" fill="currentColor" aria-hidden="true">
+    <path d="M420 280H280V140H140V280H280V420H140V560H0V0H420V280Z M560 560H420V280H560V560Z"/>
+  </svg>
+  const logo = agent === 'Claude' ? siClaude : agent === 'Antigravity' ? siGooglegemini : siOpenai
   return <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-    <path d={logo.path} fill={agent === 'Claude' ? '#d97650' : '#1a1b1e'} />
+    <path d={logo.path} fill={agent === 'Claude' ? '#d97650' : agent === 'Antigravity' ? '#4285f4' : '#1a1b1e'} />
   </svg>
 }
 
@@ -41,7 +44,7 @@ function ModelLine({ card }: { card: Card }) {
 export function Header({ card }: { card: Card }) {
   return <>{card.agent ? <Mark agent={card.agent}/> : card.kind === 'prompt' ?
     <span className="person"><UserRound size={15}/></span> : <Layers size={19}/>}
-    <strong>{card.agent ?? (card.kind === 'prompt' ? 'You' : card.paths ? 'Project files' : card.files ? 'Local files' : card.snippet ? 'Snippet' : 'Note')}</strong>
+    <strong>{card.agent ? agentLabel(card.agent) : (card.kind === 'prompt' ? 'You' : card.paths ? 'Project files' : card.files ? 'Local files' : card.snippet ? 'Snippet' : 'Note')}</strong>
     {card.draft ? <span className="draftTag"><Pencil size={12}/> Draft</span> : <time>{card.time}</time>}
     {card.explore && !card.draft && <small>Explore</small>}
     <RunTag card={card}/>

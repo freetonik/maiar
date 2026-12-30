@@ -7,7 +7,8 @@ import { createInterface } from 'node:readline'
 import process from 'node:process'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { promisify } from 'node:util'
-import { localArgs, localProvider } from './local-provider.mjs'
+import { antigravityArgs, antigravityModels } from './antigravity.mjs'
+import { piArgs, piModels } from './local-provider.mjs'
 
 const exec = promisify(execFile)
 const active = new Set()
@@ -36,6 +37,7 @@ export function wireAgentShutdown() {
 process.once('exit',() => { for (const run of active) run.kill() })
 
 const commands = {
+  Antigravity: antigravityArgs,
   Codex: explore => ['codex', 'exec', '--json', '--ignore-user-config', '--sandbox', explore ? 'read-only' : 'workspace-write', '--color', 'never'],
   Claude: explore => ['claude', '--print', '--restricted', '--strict-mcp-config',
     '--permission-mode', explore ? 'dontAsk' : 'acceptEdits', '--permission-prompts', 'none', '--tools', explore ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write', '--verbose', '--output-format', 'stream-json'],
@@ -46,13 +48,13 @@ export async function modelCatalog() {
   const Claude = ['sonnet','opus','haiku','fable'].map(id => ({
     id, name:id[0].toUpperCase()+id.slice(1), efforts:['low','medium','high','xhigh','max'],
   }))
-  const local = localProvider()
+  const [Local,Antigravity] = await Promise.all([piModels(process.env),antigravityModels(process.env)])
   const cache = await readFile(join(home,'models_cache.json'),'utf8').catch(() => '')
   const raw = cache || (await exec('codex',['debug','models','--bundled'],{maxBuffer:8*1024*1024}).catch(() => null))?.stdout
   const Codex = raw ? JSON.parse(raw).models.filter(m => m.visibility === 'list').map(m => ({
     id:m.slug, name:m.display_name, efforts:m.supported_reasoning_levels.map(level => level.effort),
   })) : []
-  return local ? {Codex,Claude,Local:[{id:local.model,name:local.model,efforts:[]}]} : {Codex,Claude}
+  return {Codex,Claude,...(Antigravity && {Antigravity}),...(Local.length && {Local})}
 }
 
 export function allowed({method,headers},port) {
@@ -63,10 +65,7 @@ export function allowed({method,headers},port) {
 
 export async function subscription(agent,env = process.env,signal) {
   signal?.throwIfAborted()
-  if (agent === 'Local') {
-    if (!localProvider(env)) throw new Error('Configure MAIAR_LOCAL_BASE_URL and MAIAR_LOCAL_MODEL to use the Local agent.')
-    return
-  }
+  if (agent === 'Local' || agent === 'Antigravity') return
   if (!Object.hasOwn(commands,agent)) throw new Error('Unknown agent')
   const codex = agent === 'Codex'
   const login = codex ? 'codex login' : 'claude auth login --claudeai'
@@ -118,19 +117,20 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
   if (signal?.aborted) throw new Error('Stopped')
   if (shuttingDown) throw new Error('Stopped')
   if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
-  const local = agent === 'Local' ? localProvider(env) : undefined
-  if (agent === 'Local' && !local) throw new Error('Configure the Local agent before sending.')
-  const codex = agent !== 'Claude'
-  const [bin,...args] = commands[codex ? 'Codex' : 'Claude'](explore)
-  if (codex && explore) args.push('-c','approval_policy="never"')
-  if (local) args.push(...localArgs(local))
-  const {model = local?.model,effort} = requested
+  const {model,effort} = requested
   const options = catalog?.[agent] ?? []
   const choice = options.find(m => m.id === model)
-  if (model) {
-    if (!choice) throw new Error('Unavailable model for ' + agent + '. Choose another model.')
-    args.push('--model',model)
+  const run = (bin,args,childEnv) => runProcess({bin,args,childEnv,agent,prompt,resume,cwd,signal})
+  if (agent === 'Local') {
+    const pi = choice ?? (!model && options.length === 1 ? options[0] : undefined)
+    if (!pi || effort) throw new Error('Choose an available Pi model. Check pi --list-models and restart Maiar.')
+    return run('pi',piArgs(pi.id,explore,resume),env)
   }
+  if (model && !choice) throw new Error('Unavailable model for ' + agent + '. Choose another model.')
+  const codex = agent === 'Codex'
+  const [bin,...args] = commands[agent](explore)
+  if (codex && explore) args.push('-c','approval_policy="never"')
+  if (model) args.push('--model',model)
   if (effort) {
     const levels = choice?.efforts ?? options[0]?.efforts ?? []
     if (!levels.includes(effort)) throw new Error('Unsupported reasoning effort for ' + agent)
@@ -139,14 +139,13 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
   }
   if (resume) args.push(codex ? 'resume' : '--resume',resume)
   if (codex) args.push('-')
-  const childEnv = {...env}
-  if (!local) delete childEnv.MAIAR_LOCAL_API_KEY
-  else {
-    delete childEnv.OPENAI_API_KEY
-    delete childEnv.CODEX_API_KEY
-    delete childEnv.ANTHROPIC_API_KEY
-    delete childEnv.ANTHROPIC_AUTH_TOKEN
-  }
+  return run(bin,args,env)
+}
+
+function runProcess({bin,args,childEnv,agent,prompt,resume,cwd,signal}) {
+  signal?.throwIfAborted()
+  if (shuttingDown) throw new Error('Stopped')
+  const codex = agent === 'Codex'
   return new Promise((resolve,reject) => {
     const child = spawn(bin,args,{cwd,env:childEnv,detached:true})
     let output = '', diagnostic = '', actualModel, failure
@@ -154,8 +153,30 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
     createInterface({input:child.stdout}).on('line',line => {
       let event
       try { event = JSON.parse(line) } catch { failure = 'Invalid ' + agent + ' output.'; return }
+      if (agent === 'Antigravity') {
+        if (event?.event === 'init') actualModel = event.init?.model
+        else if (event?.event === 'step_update') started = true
+        else if (event?.event === 'result') {
+          const result = event.result
+          if (result?.num_turns > 0) started = true
+          cliSession = result?.conversation_id
+          if (result?.status === 'SUCCESS' && typeof result.response === 'string') output = result.response
+          else failure = result?.error || 'Antigravity failed.'
+        } else if (!event?.event) failure = 'Invalid Antigravity event.'
+        return
+      }
       if (typeof event?.type !== 'string') { failure = 'Invalid ' + agent + ' event.'; return }
-      if (codex) {
+      if (agent === 'Local') {
+        if (event.type === 'session') cliSession = event.id
+        if (event.type === 'agent_start' || event.type === 'message_start') started = true
+        if (event.type === 'message_end' && event.message?.role === 'assistant') {
+          const message = event.message
+          actualModel = message.model
+          output = Array.isArray(message.content) ? message.content.filter(part => part?.type === 'text')
+            .map(part => part.text).join('\n') : ''
+          failure = ['error','aborted'].includes(message.stopReason) ? message.errorMessage || 'Pi failed.' : undefined
+        }
+      } else if (codex) {
         if (event.type === 'thread.started') cliSession = event.thread_id
         if (event.type === 'turn.started' || event.type.startsWith('item.')) started = true
         if (event.type === 'item.completed' && event.item?.type === 'agent_message') output = event.item.text
@@ -195,13 +216,18 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
       finishStop()
       if (error) reject(error)
       else if (stopping || signal?.aborted) reject(new Error('Stopped'))
+      else if (agent === 'Antigravity' && (failure || closeCode !== 0) &&
+        /authentication required|authentication failed|please sign in/i.test(diagnostic + failure)) {
+        reject(new Error('Sign in to Antigravity with agy login and restart Maiar.'))
+      }
       else if (resume && !started && (closeCode !== 0 || failure) &&
-        /no rollout found for thread|no conversation found with session id/i.test([diagnostic,failure].join('\n'))) {
+        (agent === 'Antigravity' ? /^conversation not found$/i.test(failure) :
+          /no rollout found for thread|no conversation found with session id|no session found matching/i.test([diagnostic,failure].join('\n')))) {
         reject(new MissingSession())
       }
       else if (failure) reject(new Error(failure))
       else if (closeCode !== 0 || !output.trim()) reject(new Error(diagnostic.trim() || output.trim() || agent + ' returned no response.'))
-      else resolve({answer:output.trim(),actualModel:actualModel ?? local?.model,
+      else resolve({answer:output.trim(),actualModel,
         cliSession:sessionId.test(cliSession) ? cliSession : undefined})
     }
     function stop() {
@@ -212,7 +238,9 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
         send('SIGKILL')
         child.stdout.destroy()
         child.stderr.destroy()
-        finish()
+        // Let Node reap the CLI before the server exits on SIGINT.
+        if (child.exitCode !== null || child.signalCode !== null) finish()
+        else child.once('exit',() => finish())
       },3000)
       return stopped
     }
@@ -225,6 +253,7 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
       if (!stopping || !send(0)) finish()
     })
     child.stdin.on('error',e => { if (e.code !== 'EPIPE') finish(e) })
-    child.stdin.end(prompt)
+    child.stdin.end(agent === 'Antigravity'
+      ? JSON.stringify({event:'user',message:{content:prompt}}) + '\n' : prompt)
   })
 }

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import hljs from 'highlight.js/lib/common'
 import 'highlight.js/styles/github.css'
 import { liveRequest } from './store.ts'
 import type { Card } from './graph.ts'
+
+const Worktree = lazy(() => import('./worktree-view.tsx'))
 
 type Range = NonNullable<Card['snippet']>
 
@@ -35,7 +37,7 @@ export default function SourceView({path,line,choose}: {
       .catch(e => { if (!controller.signal.aborted) fail(String(e)) })
     return () => controller.abort()
   },[path])
-  const lines = useMemo(() => text?.split('\n') ?? [],[text])
+  const lines = useMemo(() => path && text ? text.split('\n') : [],[path,text])
   const html = useMemo(() => text && path ? highlight(text,path) : undefined,[text,path])
   useEffect(() => {
     if (line && text) body.current?.querySelector('[data-line="'+line+'"]')?.scrollIntoView({block:'center'})
@@ -54,8 +56,7 @@ export default function SourceView({path,line,choose}: {
   return <div className="sourceViewer">
     <h2>{path ?? 'Working tree changes'}</h2>
     {error ? <p>{error}</p> : text === undefined ? <p>Loading…</p> : !path ?
-      <div className="sourceScroll">{!text ? 'No changes from HEAD.' : lines.map((row,i) =>
-        <div key={i} className={row.startsWith('+') ? 'addition' : row.startsWith('-') ? 'deletion' : row.startsWith('diff --git') ? 'patchFile' : ''}>{row}</div>)}</div> :
+      <Suspense fallback={<p>Loading diff…</p>}><Worktree text={text} choose={choose}/></Suspense> :
       <>
         <div className="sourceScroll" ref={body} onMouseUp={selectedLines} onKeyUp={selectedLines}>
           {lines.map((row,i) => <div data-line={i+1} key={i} className={i+1 >= start && i+1 <= last ? 'picked' : ''}>

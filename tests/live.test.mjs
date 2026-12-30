@@ -136,3 +136,10 @@ test('long histories preserve the goal and latest reply within the transport bud
   assert.match(request.history,/condensed/)
   assert.match(request.history,/Latest reply$/)
 })
+
+test('saved Local prompts and replies keep their provider even without a configured model', () => {
+  const agent = {agent:'Local',parents:['prompt'],requested:{model:'old-model'}}
+  const prompt = {kind:'prompt',id:'prompt'}
+  assert.deepEqual(continuation([prompt,agent],agent).draft,['Local'])
+  assert.deepEqual(continuation([prompt,agent],prompt).draft,['Local'])
+})

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Check, ChevronDown, CircleHelp, Columns2, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Layers, Maximize, Minus, Paperclip, Pencil, Plus, RotateCcw, Search, SquareDashedMousePointer, Trash2, X } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './styles.css'
-import { addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, removeCards, sessionEntry, size, turn, uid, visible, zoomAt,
+import { agentLabel, addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, removeCards, sessionEntry, size, turn, uid, visible, zoomAt,
   type Card, type Group, type Session, type Point, type Project, type Camera } from './graph.ts'
 import { arrange, dropNodes, groupLayout, remainingGroups, toggleMembers } from './groups.ts'
 import { GroupForm, NodeGroup } from './group-ui.tsx'
@@ -12,7 +12,7 @@ import { ProjectFiles } from './project-files.tsx'
 import type { History } from './file-history.ts'
 import type { Excerpt } from './diff-context.ts'
 import { DiffContext, ExcerptChip } from './diff-lines.tsx'
-import { availableAgents, Editor, ContextPicker } from './drafts.tsx'
+import { Editor, ContextPicker } from './drafts.tsx'
 import { Header, Tile, Content, FileChip } from './cards.tsx'
 import { LinkPreview, Links, MapView, usePan } from './canvas.tsx'
 import { claimSession, load, save, read, workspace, writeTexts } from './store.ts'
@@ -137,7 +137,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   const promptRoot = root && !hidden.has(root.id) ? root : undefined
   const grouped = useMemo(() => new Set(groups?.flatMap(g => g.members)),[groups])
   const canGroup = multi && selection.every(id => !grouped.has(id) && !byId.get(id)?.draft)
-  const editing = current?.draft ? current : undefined
+  const editing = !multi && current?.draft ? current : undefined
   const diffContext = current?.excerpt && !current.omitParent
   const inputs = editing ? contextIds(editing) : []
   const drafts = shown.filter(c => c.draft)
@@ -235,7 +235,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const draft: Card = {
       id: uid(), kind: 'prompt', title: quote?.trim().slice(0,40) || 'Untitled prompt', time: now(),
       text: quote ? quotedText(quote) : '', omitParent: !!quote,
-      ...continuation(cards, parent, availableAgents), explore:parent?.explore,
+      ...continuation(cards, parent), explore:parent?.explore,
       parents: parent && !parent.draft ? [parent.id] : [], refs: refs.filter(id => id !== parent?.id), session: session.id, x: 0, y: 0, excerpt,
     }
     const { w, h } = size(draft)
@@ -262,7 +262,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     return draft
   }
   function revise(prompt: Card) {
-    const draft = place(cards,{...prompt,...continuation(cards,prompt,availableAgents),id:uid(),time:now(),
+    const draft = place(cards,{...prompt,...continuation(cards,prompt),id:uid(),time:now(),
       session:session.id,y:prompt.y+size(prompt).h+60})
     setProject(p => ({...p,cards:[...p.cards,draft]}))
     show(draft)
@@ -276,9 +276,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   }
   function chooseLines(range: NonNullable<Card['snippet']>,code:string,ask:boolean) {
     setSource(undefined)
-    const title = range.path + ':' + range.start + (range.end === range.start ? '' : '–'+range.end)
+    const title = range.diffLabel ? range.path+' · Working tree '+range.diffLabel : range.path + ':' + range.start + (range.end === range.start ? '' : '–'+range.end)
     const fence = '`'.repeat(Math.max(3,...Array.from(code.matchAll(/`+/g),m => m[0].length+1)))
-    const text = title+'\n'+fence+'\n'+code+'\n'+fence
+    const text = title+'\n'+fence+(range.diffLabel ? 'diff' : '')+'\n'+code+'\n'+fence
     if (!ask) return addNote(title,text,range)
     const draft = branch(undefined,[])
     update(draft.id,{text:text+'\n\n',title,explore:true})
@@ -334,7 +334,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   async function run(card: Card, request: ReturnType<typeof conversation>) {
     const controller = new AbortController()
     runs.current.set(card.id, controller)
-    const alert = (failed:boolean) => notify(card.agent!,failed,() => setNotificationTarget(card.id))
+    const alert = (failed:boolean) => notify(agentLabel(card.agent!),failed,() => setNotificationTarget(card.id))
     try {
       const input = agentInput(request,card.agent)
       if (input.resume && request.parentId) {
@@ -546,6 +546,15 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         else select('')
         return
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !e.altKey && !e.shiftKey && !trail) {
+        if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable=true]')) return
+        e.preventDefault()
+        window.getSelection()?.removeAllRanges()
+        setMenu(null)
+        setSelection(sessionCards.map(c => c.id))
+        setSelecting(sessionCards.length > 0)
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault()
         search('')
@@ -633,7 +642,6 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <button onClick={() => setModal({ session: '' })}><Plus/>New blank session</button>
       </div>}
     </div>
-    <GitStatus open={() => setSource({})}/>
     {miniature && !root && <div className="overviewCount">
       {path ? path.size + ' of ' + cards.length + ' nodes in focus' : cards.length + ' nodes · ' +
         sessionCount + (sessionCount === 1 ? ' session' : ' sessions')}
@@ -645,6 +653,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     </div>}
     <div className="options panel row">
       <button className={'trigger' + (menu === 'tree' ? ' active' : '')} title="Project files" onClick={() => toggle('tree')}><FolderTree/><span>Files</span></button>
+      <GitStatus open={() => setSource({})}/>
       <button title="File history" className={trail ? 'active' : ''} onClick={() => files()}><FileCode2/><span>History</span></button><i/>
       <button title="Search canvas (⌘ K)" onClick={() => { search(''); setModal('search') }}><Search/></button><i/>
       <button title="Focus on path (F)" disabled={!shown.length || !!trail} className={focus ? 'active' : ''} onClick={toggleFocus}><Focus/><span>{focus ? 'Exit focus' : 'Focus'}</span></button>
@@ -697,7 +706,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       <button onClick={() => branch(action)}><GitBranch/>Branch from here</button>
       <button onClick={() => { select(action.id); setFocus(true); setMenu(null) }}><Focus/>Focus path</button>
       {action.agent && action.run && !busy(action) &&
-        <button onClick={() => retry(action)}><RotateCcw/>Run again with {action.agent}</button>}
+        <button onClick={() => retry(action)}><RotateCcw/>Run again with {agentLabel(action.agent)}</button>}
       {peers && peers.length > 1 && <button onClick={() => { setMenu(null); setModal({ view: peers }) }}><Columns2/>Compare alternatives</button>}
       <button onClick={() => editing ? toggleContext(editing, action.id) : branch(current === action ? action : current ?? promptRoot, current === action ? [] : [action.id])}>
         <Paperclip/>{editing ? inputs.includes(action.id) ? 'Remove from context' : 'Add to context' : 'Attach to prompt'}</button>
@@ -733,8 +742,11 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       : modal === 'help' ? <div className="guide">
         <h2>Working in Maiar</h2>
         <p>Live agents use your CLI accounts in {workspace.cwd}. Follow-ups include branch history, even when switching providers. Remove the parent chip to start fresh. All branches share the checkout. Choose Explore for read-only access or Edit to allow changes. Multiple agents run in sequence.</p>
+        <p><b>Model picker</b> lets you search models, star favorites and choose reasoning effort where supported. Continuations and retries reuse your choices.</p>
+        <p><b>Pi missing?</b> Maiar looks for <code>pi</code> on PATH at startup. It shows Pi only when the offline model list succeeds with extensions disabled and contains at least one model. Check <code>pi --offline --no-extensions --list-models</code> in the same terminal, then restart Maiar. Pi handles credentials and can use local or hosted models.</p>
+        <p><b>Antigravity</b> appears when <code>agy</code> is on PATH. Run <code>agy login</code> and check <code>agy models</code>, then restart Maiar to refresh the list.</p>
         <p><b>Double-click</b> a node to zoom in or read it. Press 0 to see the whole canvas.</p>
-        <p><b>Shift + drag</b> on the background to select an area. Shift-click to add or remove a node. A solid line shows continuation. Dashed lines show context.</p>
+        <p><b>Shift + drag</b> on the background to select an area. Shift-click to add or remove a node. Press ⌘A or Ctrl+A to select every node in this session. A solid line shows continuation. Dashed lines show context.</p>
         <p>Drag any selected node to move the group. Press / to start a prompt.</p>
         <p>Choose <b>Group</b> to name and collapse selected nodes. Shift-click a group name to add or remove its members from the selection. Drag the name or any selected node to move them together. Use the arrow to expand or collapse it. Use the pencil to rename or ungroup it.</p>
         <p>Drag a node into a highlighted group to add it. To remove a node, expand the group and drag the node outside the border. Click the background first to clear a multi-selection.</p>
@@ -750,7 +762,6 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <p>Use × on a context chip to remove the input. Removing a parent keeps the branch link. Use + in the agent picker to run agents together.</p>
         <p><b>Enter</b> sends the draft. Shift + Enter adds a line. Unsent drafts stay in this browser.</p>
         <p>Drag the right edge to resize a draft. Double-click the edge to restore its default width.</p>
-        <p>Open the agent picker to set a model and reasoning effort for each agent. Continuations and retries reuse your choices. Leave either on Default to use the CLI setting.</p>
         <p><b>Drop files</b> on the canvas to keep them nearby. Drop them on a draft to attach them, or on another node to start a draft.</p>
         <p><b>Drag</b> the background to pan. Scroll or pinch to zoom at the pointer. Click the minimap to travel.</p>
         <p><b>F</b> Focus path ·  <b>0</b> Fit canvas ·  <b>/</b> Prompt · <b>Esc</b> Exit</p>

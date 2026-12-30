@@ -24,10 +24,26 @@ export function QuoteAction({ quote }: { quote: (id:string, text:string) => void
   useEffect(() => {
     const read = () => set(selection())
     const clear = () => set(undefined)
+    function dismiss(e: PointerEvent) {
+      if (!(e.target instanceof Element) || e.target.closest('.quoteAction') || e.button !== 0) return
+      const field = document.activeElement
+      if (field instanceof HTMLTextAreaElement && field !== e.target && field.selectionStart !== field.selectionEnd) {
+        field.setSelectionRange(field.selectionEnd,field.selectionEnd)
+        field.blur()
+      }
+      const range = window.getSelection()
+      if (range && !range.isCollapsed) {
+        const card = e.target.closest('[data-card]')
+        if (!e.shiftKey || !card?.contains(range.anchorNode)) range.removeAllRanges()
+      }
+      clear()
+    }
+    document.addEventListener('pointerdown',dismiss,true)
     document.addEventListener('selectionchange',read)
     document.addEventListener('scroll',clear,true)
     window.addEventListener('resize',clear)
     return () => {
+      document.removeEventListener('pointerdown',dismiss,true)
       document.removeEventListener('selectionchange',read)
       document.removeEventListener('scroll',clear,true)
       window.removeEventListener('resize',clear)

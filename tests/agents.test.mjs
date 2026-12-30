@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAgent, allowed, subscription } from '../server/agents.mjs'
-import { localProvider } from '../server/local-provider.mjs'
+import { piModels } from '../server/local-provider.mjs'
 
 async function running(pid) {
   try { process.kill(pid,0) } catch (e) { if (e.code === 'ESRCH') return false; throw e }
@@ -45,7 +45,7 @@ process.stdin.on('end', () => {
   else if (prompt === 'wait') setTimeout(()=>{},10000)
   else {
     const result = JSON.stringify({args:process.argv.slice(2),prompt,cwd:process.cwd(),
-      localKeyPresent:!!process.env.MAIAR_LOCAL_API_KEY,openaiKeyPresent:!!process.env.OPENAI_API_KEY})
+      openaiKeyPresent:!!process.env.OPENAI_API_KEY})
     if (process.argv[2] === 'exec') {
       console.error('model:       test-codex')
       console.error('x'.repeat(2500))
@@ -113,18 +113,6 @@ process.stdin.on('end', () => {
     await assert.rejects(withSettings(agent,'--help','high'),/model/i)
     await assert.rejects(withSettings(agent,model,'invalid'),/effort/i)
   }
-  const localEnv = {...env,MAIAR_LOCAL_BASE_URL:'http://127.0.0.1:8000/v1/',
-    MAIAR_LOCAL_MODEL:'local-test',MAIAR_LOCAL_API_KEY:'synthetic',OPENAI_API_KEY:'synthetic-cloud'}
-  await subscription('Local',localEnv)
-  const local = JSON.parse((await runAgent({agent:'Local',prompt,cwd,env:localEnv,catalog:{Local:[{id:'local-test',efforts:[]}]}})).answer)
-  assert.ok(local.args.includes('model_providers.maiar_local.base_url="http://127.0.0.1:8000/v1"'))
-  assert.ok(local.args.includes('model_providers.maiar_local.wire_api="responses"'))
-  assert.ok(local.args.includes('model_providers.maiar_local.env_key="MAIAR_LOCAL_API_KEY"'))
-  assert.equal(local.args[local.args.indexOf('--model')+1],'local-test')
-  assert.equal(local.localKeyPresent,true)
-  assert.equal(local.openaiKeyPresent,false)
-  const cloud = JSON.parse((await runAgent({agent:'Claude',prompt,cwd,env:localEnv})).answer)
-  assert.equal(cloud.localKeyPresent,false)
   await assert.rejects(run('Claude','fail'),/Please sign in/)
   const controller = new AbortController()
   const pending = run('Codex','wait',controller.signal)
@@ -132,12 +120,41 @@ process.stdin.on('end', () => {
   await assert.rejects(pending,/stopped/i)
 })
 
-test('local endpoint configuration requires a model and a credential-free loopback URL', () => {
-  assert.equal(localProvider({}),undefined)
-  assert.throws(() => localProvider({MAIAR_LOCAL_BASE_URL:'http://127.0.0.1:8000/v1'}),/MAIAR_LOCAL_MODEL/)
-  for (const base of ['https://example.com/v1','http://key@127.0.0.1/v1','http://localhost/v1?key=x']) {
-    assert.throws(() => localProvider({MAIAR_LOCAL_BASE_URL:base,MAIAR_LOCAL_MODEL:'model'}),/loopback/)
-  }
+test('Pi discovers configured providers and runs them using the system CLI only', async t => {
+  const {rm} = await import('node:fs/promises')
+  const cwd = await mkdtemp(join(tmpdir(),'maiar-pi-'))
+  t.after(() => rm(cwd,{recursive:true,force:true}))
+  const env = {PATH:cwd + ':' + process.env.PATH,PI_CODING_AGENT_DIR:cwd}
+  await writeFile(join(cwd,'pi'),`#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args.includes('--list-models')) {
+  console.log('provider  model  context  max-out  thinking images')
+  console.log('omlx    test/model    32K    4K   no   yes')
+  console.log('other    test/model    32K    4K   no   yes')
+  process.exit()
+}
+const content = JSON.stringify({args,dir:process.env.PI_CODING_AGENT_DIR})
+console.log(JSON.stringify({type:'session',id:'11111111-1111-4111-8111-111111111111'}))
+console.log(JSON.stringify({type:'message_end',message:{role:'assistant',content:[{type:'thinking',thinking:'ignored'},{type:'text',text:content}],model:args[args.indexOf('--model')+1],stopReason:'stop'}}))
+`,{mode:0o700})
+  const Local = await piModels(env)
+  assert.deepEqual(Local.map(m => m.id),['omlx/test/model','other/test/model'])
+  const run = (options = {}) => runAgent({agent:'Local',prompt:'hello',cwd,env,catalog:{Local},
+    requested:{model:Local[0].id},...options})
+  await assert.rejects(run({env:{PATH:cwd+'/missing'}}),/Cannot find pi/)
+  await assert.rejects(run({requested:{model:'missing'}}),/Pi model/)
+  const reply = await run()
+  const {args,dir} = JSON.parse(reply.answer)
+  assert.equal(dir,cwd)
+  assert.equal(args[args.indexOf('--provider')+1],'omlx')
+  assert.equal(reply.actualModel,'test/model')
+  assert.ok(args.includes('read,grep,find,ls,edit,write'))
+  for (const flag of ['--agent-dir','--api-key','--session-dir']) assert.ok(!args.includes(flag))
+  const next = await run({explore:true,resume:reply.cliSession,history:'prior'})
+  const read = JSON.parse(next.answer).args
+  assert.equal(read[read.indexOf('--session')+1],reply.cliSession)
+  assert.equal(read[read.indexOf('--tools')+1],'read,grep,find,ls')
+  for (const flag of ['--offline','--no-mcp','--no-extensions','--no-approve']) assert.ok(read.includes(flag))
 })
 
 test('stopping kills stubborn process groups and settles even when an escaped child holds pipes', async () => {

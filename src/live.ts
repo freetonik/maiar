@@ -1,13 +1,14 @@
-import { contextIds, type AgentName, type Card } from './graph.ts'
+import { contextIds, type Card } from './graph.ts'
 
-export function continuation(cards: Card[], parent?: Card, available: readonly AgentName[] = ['Codex','Claude','Local']): Pick<Card,'draft'|'settings'> {
-  if (parent?.agent && available.includes(parent.agent)) {
+export function continuation(cards: Card[], parent?: Card): Pick<Card,'draft'|'settings'> {
+  // Never silently redirect a saved Local conversation to a cloud agent.
+  if (parent?.agent) {
     const agent = parent.agent
     const choice = parent.requested ?? cards.find(c => c.id === parent.parents[0])?.settings?.[agent]
     return { draft:[agent], settings:{ [agent]:choice ?? {} } }
   }
   const replies = parent?.kind === 'prompt' ? cards.filter(c => c.agent && c.parents.includes(parent.id)) : []
-  const agents = [...new Set(parent?.draft ?? replies.map(c => c.agent!))].filter(agent => available.includes(agent))
+  const agents = [...new Set(parent?.draft ?? replies.map(c => c.agent!))]
   return { draft:agents.length ? agents : ['Codex'], settings:parent?.settings }
 }
 
@@ -62,7 +63,7 @@ function transcript(turns: Card[], budget: number) {
   const goal = lines[0].slice(0, Math.floor(budget / 8))
   const recent = full.slice(-Math.floor(budget * 0.65))
   const middle = full.slice(goal.length, full.length - recent.length)
-  const extracts = middle.split(/\n\n(?=You\n|Codex\n|Claude\n|Local\n)/)
+  const extracts = middle.split(/\n\n(?=You\n|Codex\n|Claude\n|Antigravity\n|Local\n)/)
     .map(line => line.slice(0,240)).join('\n…\n').slice(0, Math.floor(budget / 6))
   return [goal, '[Older history condensed to excerpts]', extracts, '…', recent].join('\n')
 }
