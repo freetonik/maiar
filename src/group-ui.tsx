@@ -21,18 +21,18 @@ export function GroupForm({ group, count, save, ungroup }: {
   </form>
 }
 
-export function NodeGroup({ frame, dim, toggle, edit }: {
-  frame: GroupFrame; dim: boolean; toggle: () => void; edit: () => void
+export function NodeGroup({ frame, selected, receiving, dim, toggle, edit }: {
+  frame: GroupFrame; selected: boolean; receiving: boolean; dim: boolean; toggle: () => void; edit: () => void
 }) {
   const { group, rect, members } = frame
   const { x,y,w,h } = rect
   const folded = group.collapsed
   const action = folded ? 'Expand group' : 'Collapse group'
-  return <div className={'nodeGroup ' + (folded ? 'folded' : 'expanded') + (dim ? ' dim' : '')}
+  return <div className={'nodeGroup ' + (folded ? 'folded' : 'expanded') + (selected ? ' selected' : '') + (receiving ? ' receiving' : '') + (dim ? ' dim' : '')}
     style={{ left:x, top:y, width:w, height:h }}>
     <div className="groupHead row" data-group={group.id} title={group.name}
       onDoubleClick={e => { if (!(e.target as Element).closest('button')) toggle() }}>
-      <Layers size={18}/><strong>{group.name}</strong><span>{members.length} nodes</span>
+      <Layers size={18}/><strong>{group.name}</strong><span>{members.length} {members.length === 1 ? 'node' : 'nodes'}</span>
       <button title="Edit group" onClick={edit}><Pencil size={15}/></button>
       <button title={action} aria-label={action} aria-expanded={!folded} onClick={toggle}>
         {folded ? <ChevronRight size={18}/> : <ChevronDown size={18}/>}

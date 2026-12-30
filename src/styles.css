@@ -355,6 +355,10 @@ article.included { outline: 2px solid #6395ee; outline-offset: 3px }
   pointer-events: auto; position: absolute; cursor: grab; padding: 4px 6px 4px 12px; gap: 6px;
   border: 1px solid #c0b5e5; border-radius: 12px; background: #f5f2ff; box-shadow: var(--shadow);
 }
+.nodeGroup.selected .groupHead { outline: 3px solid var(--blue) }
+.nodeGroup.selected.expanded::before { border: 2px solid var(--blue) }
+.nodeGroup.receiving .groupHead { outline: 4px solid #7955cc; background: #eae4ff }
+.nodeGroup.receiving.expanded::before { border: 3px solid #7955cc; background: #8160d619 }
 .panning .groupHead { cursor: grabbing }
 .groupHead button { color: inherit; padding: 5px }
 .groupHead button:last-child { background: #e4ddfa }

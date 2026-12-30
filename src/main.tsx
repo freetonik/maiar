@@ -5,7 +5,7 @@ import '@fontsource-variable/inter/index.css'
 import './styles.css'
 import { addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, removeCards, sessionEntry, size, turn, uid, visible, zoomAt,
   type Card, type Group, type Session, type Point, type Project, type Camera } from './graph.ts'
-import { groupLayout, remainingGroups } from './groups.ts'
+import { dropNodes, groupLayout, remainingGroups, toggleMembers } from './groups.ts'
 import { GroupForm, NodeGroup } from './group-ui.tsx'
 import { FilePicker, FileBar, FilePins } from './history-ui.tsx'
 import { ProjectFiles } from './project-files.tsx'
@@ -436,8 +436,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     jump: (i: number) => show(matches[i]),
     compare: (a: number, b: number) => setModal({ file: trail.file, pair: [trail.file.steps[a].id,trail.file.steps[b].id] }),
   }
-  const { connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect, selection,
+  const { dropping: groupDrop, connection, rectangle, cancelLink, ...pan } = usePan({ cam, setCam, cards: shown, frames, connect, selection,
     move: (origins, delta) => setProject(p => ({ ...p, cards: moveCards(p.cards, origins, delta) })),
+    drop(ids, frames, target) {
+      setProject(p => dropNodes(p,ids,frames,target))
+      if (target?.group.collapsed) select('')
+    },
     selectArea: trail ? undefined : ids => {
       if (!ids.length) return
       setSelection(prev => [...new Set([...(editing ? [] : prev), ...ids])])
@@ -449,7 +453,11 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       else if (i !== -1) select(id)
       return
     }
-    if (id && (additive || selecting) && !byId.get(id)?.draft) {
+    const frame = frames.find(f => f.group.id === id)
+    if (frame) {
+      const members = frame.group.members
+      setSelection(ids => (additive || selecting) && !editing ? toggleMembers(ids,members) : members)
+    } else if (id && (additive || selecting) && !byId.get(id)?.draft) {
       setSelection(ids => editing ? [id] : ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])
     } else if (id || !focus) select(id)
     setMenu(null)
@@ -546,7 +554,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     }}>
     <div {...pan} style={{ backgroundPosition: cam.x + 'px ' + cam.y + 'px', backgroundSize: (24 * cam.zoom < 12 ? 24 : 24 * cam.zoom) + 'px ' + (24 * cam.zoom < 12 ? 24 : 24 * cam.zoom) + 'px' }}>
       <div className={'world ' + level} style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}>
-        {frames.map(f => <NodeGroup key={f.group.id} frame={f}
+        {(groupDrop?.frames ?? frames).map(f => <NodeGroup key={f.group.id} frame={f}
+          selected={f.group.members.every(id => selection.includes(id))}
+          receiving={groupDrop?.target === f}
           dim={!!path && !f.members.some(c => path.has(c.id))}
           toggle={() => saveGroup({...f.group,collapsed:!f.group.collapsed})}
           edit={() => setModal({group:f.group})}/>)}
@@ -671,7 +681,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <p><b>Double-click</b> a node to zoom in or read it. Press 0 to see the whole canvas.</p>
         <p><b>Shift + drag</b> on the background to select an area. Shift-click to add or remove a node. A solid line shows continuation. Dashed lines show context.</p>
         <p>Drag any selected node to move the group. Press / to start a prompt.</p>
-        <p>Choose <b>Group</b> to name and collapse selected nodes. Drag the group by its name. Use the arrow to expand or collapse it. Use the pencil to rename or ungroup it.</p>
+        <p>Choose <b>Group</b> to name and collapse selected nodes. Shift-click a group name to add or remove its members from the selection. Drag the name or any selected node to move them together. Use the arrow to expand or collapse it. Use the pencil to rename or ungroup it.</p>
+        <p>Drag a node into a highlighted group to add it. To remove a node, expand the group and drag the node outside the border. Click the background first to clear a multi-selection.</p>
         <p>Select text in a node and choose <b>Quote in prompt</b>. Edit the quote or type below it. Only the quote is copied.</p>
         <p><b>Diff</b> opens the changes for that node. Use the file picker or arrows to browse the patch.</p>
         <p>Diff shows Git text files up to 1 MiB. It includes other edits made during the run. Stopping a run leaves its edits on disk.</p>

@@ -1,6 +1,6 @@
 import { memo, useMemo, type CSSProperties, type Dispatch, type SetStateAction, useRef, useEffect, useState, type PointerEvent } from 'react'
 import { bounds, contextIds, inRectangle, size, zoomAt, type Point, type Card, type Camera } from './graph.ts'
-import type { GroupFrame } from './groups.ts'
+import { dragNodes, groupAt, type GroupFrame } from './groups.ts'
 
 type LinkProps = { cards: Card[]; path: Set<string> | null; selected?: Card }
 
@@ -76,14 +76,16 @@ type PanProps = {
   cam: Camera; setCam: Dispatch<SetStateAction<Camera>>; cards: Card[]
   selection: string[]; move: (origins: Map<string, Point>, delta: Point) => void
   frames: GroupFrame[]
+  drop: (ids: Set<string>, frames: GroupFrame[], target?: GroupFrame) => void
   select: (id: string, additive?: boolean) => void
   connect: (draft: Card, id?: string) => void
   selectArea?: (ids: string[]) => void
 }
 
-export function usePan({ cam, setCam, cards, frames, selection, move, select, connect, selectArea }: PanProps) {
+export function usePan({ cam, setCam, cards, frames, selection, move, drop, select, connect, selectArea }: PanProps) {
   const area = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ origin: Camera; start: Point; id?: string; nodes?: Map<string, Point>; moved: boolean; box: boolean } | null>(null)
+  const drag = useRef<{ origin: Camera; start: Point; id?: string; targets?: GroupFrame[]; nodes?: Map<string, Point>; moved: boolean; box: boolean } | null>(null)
+  const [dropping, setDropping] = useState<{frames: GroupFrame[]; target?: GroupFrame}>()
   const [rectangle, setRectangle] = useState<CSSProperties>()
   const fingers = useRef(new Map<number, Point>())
   const [panning, pan] = useState(false)
@@ -144,11 +146,15 @@ export function usePan({ cam, setCam, cards, frames, selection, move, select, co
       return
     }
     fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    const ids = group && new Set(selection)
-    const moving = frame?.members ?? (ids ? cards.filter(c => ids.has(c.id)) : card ? [card] : [])
-    drag.current = fingers.current.size === 1 ? { origin: cam, id,
-      nodes: moving.length ? new Map(moving.map(c => [c.id,c])) : undefined,
+    const hit = frame?.members ?? (card ? [card] : [])
+    const moving = hit.length ? dragNodes(cards,frames,selection,hit,!!frame) : undefined
+    drag.current = fingers.current.size === 1 ? { origin: cam, id:id ?? frameId, ...moving,
       start: { x: e.clientX, y: e.clientY }, moved: false, box: !!selectArea && e.shiftKey && !id && !frame } : null
+  }
+  function destination(frames: GroupFrame[], e: PointerEvent) {
+    const header = document.elementsFromPoint(e.clientX,e.clientY).find(el => el.hasAttribute('data-group'))
+    if (header) return frames.find(f => f.group.id === header.getAttribute('data-group'))
+    return groupAt(frames,{x:(e.clientX-cam.x)/cam.zoom,y:(e.clientY-cam.y)/cam.zoom})
   }
   function onPointerMove(e: PointerEvent) {
     if (connection?.pointer === e.pointerId) {
@@ -178,6 +184,7 @@ export function usePan({ cam, setCam, cards, frames, selection, move, select, co
       return
     }
     pan(true)
+    if (d.targets?.length) setDropping({frames:d.targets,target:destination(d.targets,e)})
     if (d.nodes) move(d.nodes, { x: dx/d.origin.zoom, y: dy/d.origin.zoom })
     else setCam({ ...cam, x: d.origin.x + dx, y: d.origin.y + dy })
   }
@@ -194,14 +201,27 @@ export function usePan({ cam, setCam, cards, frames, selection, move, select, co
     fingers.current.delete(e.pointerId)
     const d = drag.current
     if (d && e.type === 'pointerup') {
-      if (d.box && d.moved) selectArea?.(inRectangle(cards,cam,d.start,{ x:e.clientX, y:e.clientY }))
+      if (d.box && d.moved) {
+        const ids = inRectangle(cards,cam,d.start,{ x:e.clientX, y:e.clientY })
+        for (const header of area.current!.querySelectorAll<HTMLElement>('[data-group]')) {
+          const r = header.getBoundingClientRect()
+          if (r.right < Math.min(d.start.x,e.clientX) || r.left > Math.max(d.start.x,e.clientX) ||
+            r.bottom < Math.min(d.start.y,e.clientY) || r.top > Math.max(d.start.y,e.clientY)) continue
+          const frame = frames.find(f => f.group.id === header.dataset.group)
+          if (frame) ids.push(...frame.group.members)
+        }
+        selectArea?.(ids)
+      } else if (d.moved && d.nodes && d.targets?.length) {
+        drop(new Set(d.nodes.keys()),d.targets,destination(d.targets,e))
+      }
       else if (!d.moved && !d.box && (d.id || !d.nodes)) select(d.id ?? '', e.shiftKey || e.metaKey || e.ctrlKey)
     }
+    setDropping(undefined)
     setRectangle(undefined)
     drag.current = null
     pan(false)
   }
-  return { connection, rectangle, cancelLink: () => link(undefined), ref: area,
+  return { dropping, connection, rectangle, cancelLink: () => link(undefined), ref: area,
     className: 'canvas' + (selection.length > 1 ? ' multi' : '') + (connection ? ' connecting' : panning ? ' panning' : ''),
     onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
     onLostPointerCapture: (e: PointerEvent) => { if (connection?.pointer === e.pointerId) link(undefined) } }
