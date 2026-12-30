@@ -1,7 +1,9 @@
-import { overview, type Project, type Asset } from './graph.ts'
+import { overview, uid, type Project, type Asset } from './graph.ts'
 import { restoreLive } from './restore.ts'
+import { combine } from './undo.ts'
 import { convertChanges, referencedTexts } from './change-texts.ts'
 import type { LegacyDiff } from './file-history.ts'
+import { measured } from './images.ts'
 
 type Model = { id: string; name: string; efforts: string[] }
 export const workspace: { cwd: string; name: string; catalog: Record<string, Model[]> } = import.meta.env.MAIAR_WORKSPACE
@@ -73,7 +75,13 @@ export async function getText(id: string) {
   })
 }
 
+// Which save this tab last read or wrote. Another value means that another tab has saved since.
+const stampKey = 'maiar-saved:' + workspace?.cwd
+const stamp = () => { try { return localStorage.getItem(stampKey) } catch { return null } }
+let seen: string | null = null
+
 export async function load() {
+  seen = stamp()
   const database = await db
   const project = await new Promise<Project>((resolve, reject) => {
     const request = database.transaction('projects').objectStore('projects').get(key)
@@ -101,7 +109,8 @@ export async function load() {
       restored = converted
     } catch { storageFailed = true }
   }
-  if (!storageFailed) {
+  // Another open tab may have written texts that its next save will refer to.
+  if (!storageFailed) await alone(async () => {
     try {
       const refs = referencedTexts(restored.cards)
       const transaction = database.transaction('texts', 'readwrite')
@@ -115,21 +124,42 @@ export async function load() {
       }
       await complete(transaction)
     } catch { /* Cleanup is best effort. */ }
-  }
+  })
   return { project:restored, storageFailed }
 }
 
-export async function save(project: Project) {
+async function alone(task: () => Promise<void>) {
+  const name = 'maiar:' + workspace.cwd
+  if (!navigator.locks) return
+  await navigator.locks.request(name, { ifAvailable:true }, lock => lock ? task() : undefined).catch(() => {})
+  // Held until this tab closes.
+  void navigator.locks.request(name, { mode:'shared' }, () => new Promise(() => {}))
+}
+
+// Returns the combined project if another tab had saved in the meantime.
+export async function save(project: Project, base: Project) {
+  const current = stamp() === seen
+  try { localStorage.setItem(stampKey, seen = uid()) } catch { /* Then this tab cannot see others. */ }
   const transaction = (await db).transaction('projects', 'readwrite')
-  transaction.objectStore('projects').put(project, key)
+  const store = transaction.objectStore('projects')
+  let combined: Project | undefined
+  if (current) store.put(project, key)
+  else {
+    const request = store.get(key)
+    request.onsuccess = () => {
+      if (request.result) combined = combine(request.result, base, project)
+      store.put(combined ?? project, key)
+    }
+  }
   await complete(transaction)
+  return combined
 }
 
 export function read(file: File) {
   return new Promise<Asset>((resolve, reject) => {
     const reader = new FileReader()
     const type = /\.(md|txt|css|tsx?|jsx?|json|html|py)$/i.test(file.name) ? 'text/plain' : file.type
-    reader.onload = () => resolve({ name: file.name, type, url: String(reader.result) })
+    reader.onload = () => measured({ name: file.name, type, url: String(reader.result) }).then(resolve,reject)
     reader.onerror = () => reject(reader.error)
     reader.readAsDataURL(file.slice(0, file.size, type))
   })

@@ -47,6 +47,7 @@ export function FileBar({ file, index, jump, compare, fit, open, close, choose }
   fit: () => void; open: () => void; close: () => void; choose: () => void
 }) {
   const step = file.steps[index]
+  const comparable = file.steps.flatMap(s => s.omitted ? [] : [s.beforeId,s.afterId]).filter(Boolean).length > 1
   return <div className="fileBar panel">
     <div className="row">
       <button title="Choose another file" className="trailPath" onClick={choose}><FileCode2 size={17}/><span>{step.path}</span></button>
@@ -59,7 +60,7 @@ export function FileBar({ file, index, jump, compare, fit, open, close, choose }
       <button title="Next change" disabled={index === file.steps.length-1} onClick={() => jump(index+1)}><ChevronRight size={17}/></button>
       <strong title={step.title}>{step.title}</strong>
       <button className="secondary end" onClick={open}>Open diff</button>
-      {file.steps.length > 1 && <button className="primary" onClick={() => compare(0, index || file.steps.length-1)}>
+      {file.steps.length > 1 && <button className="primary" disabled={!comparable} title={comparable ? 'Compare two versions side by side' : 'These changes were recorded without the full file text'} onClick={() => compare(0, index || file.steps.length-1)}>
         <GitCompare size={15}/>Compare</button>}
     </div>
   </div>

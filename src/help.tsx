@@ -1,0 +1,31 @@
+import { workspace } from './store.ts'
+
+const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
+const keys: [string, [string, string][]][] = [
+  ['Move around', [['Drag, Space','Pan'],['Scroll, pinch','Zoom at the pointer'],['0','Fit everything'],['Double-click','Open a node'],['Arrow keys','Go to the next node'],['F','Focus on a path']]],
+  ['Create', [['/','Prompt from the selection'],['N','Note'],[mod+'V','Paste text or an image'],['Double-click canvas','Prompt right there'],['Drop files','Add them to the canvas']]],
+  ['Organize', [['Shift-drag','Select an area'],['Shift-click','Add to the selection'],[mod+'A','Select everything'],[mod+'G','Group'],['Right-click canvas','Tidy up'],['Delete','Remove nodes'],[mod+'Z','Undo']]],
+  ['Find', [[mod+'K','Search nodes, files and actions'],['Enter','Open the selected node'],['Esc','Step back'],['?','This guide']]],
+]
+
+export function Help() {
+  return <div className="guide">
+    <h2>Working in Maiar</h2>
+    <div className="shortcuts">{keys.map(([title,rows]) => <section key={title}><h3>{title}</h3>
+      <dl>{rows.map(([key,text]) => <div key={key}><dt><kbd>{key}</kbd></dt><dd>{text}</dd></div>)}</dl></section>)}</div>
+    <section><h3>How links work</h3>
+      <ul className="linkKey">
+        <li><svg width="46" height="12"><path className="thread" d="M1 6H38"/><path className="tip" d="M46,6 L37,1 Q39,6 37,11 Z"/></svg><span><b>Conversation</b> runs left to right. A follow-up includes every earlier message on its branch.</span></li>
+        <li><svg width="46" height="12"><path className="context" d="M1 6H38"/><path className="tip context" d="M46,6 L37,1 Q39,6 37,11 Z"/></svg><span><b>Context</b> is extra material you attach. Drag the violet link on a draft to any node, image, note or file.</span></li>
+        <li><svg width="46" height="12"><path className="lines" d="M1 6H38"/><path className="tip lines" d="M46,6 L37,1 Q39,6 37,11 Z"/></svg><span><b>Selected lines</b> from a diff replace the conversation. The agent sees only those lines.</span></li>
+      </ul>
+      <p>Select a node to trace what led to it. Point at a link to see what it carries. The chips on a draft list exactly what the agent receives. Use × to leave something out.</p></section>
+    <section><h3>Notes and images</h3>
+      <p>Double-click a note to edit it in place. Drag a corner to resize it, or open its menu for a color. Images you attach go to the agent as images. Codex, Claude and Pi can read them, Antigravity cannot.</p></section>
+    <section><h3>Code and changes</h3>
+      <p>Open <b>Files</b> or click a path in a reply. Select lines to ask about them or pin them to the canvas. The branch button shows all uncommitted changes. <b>History</b> follows one file through every node that changed it.</p></section>
+    <section><h3>Agents</h3>
+      <p>Agents run with your CLI accounts in <code>{workspace.cwd}</code>, one at a time. <b>Explore</b> only reads. <b>Edit</b> can change files. All branches share this checkout, and stopping a run keeps the edits it already made. Switching agents sends the branch text to the new provider.</p>
+      <p><b>Pi missing?</b> Check <code>pi --offline --no-extensions --list-models</code> in the terminal that runs Maiar, then restart it. <b>Antigravity missing?</b> Run <code>agy login</code>, check <code>agy models</code> and restart.</p></section>
+  </div>
+}

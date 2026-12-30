@@ -11,10 +11,12 @@ export default function Changes({ card, index, select, trace }: {
   const revision = 'Before → ' + card.agent + ' · ' + card.time
   const file = files[index]
   if (!file) return <p>No saved file changes.</p>
+  const sum = file.added + file.removed
+  const addPct = sum ? Math.round((file.added / sum) * 100) : 0
   return <div className="messageBody diffView">
     <div className="row diffNav">
       <select aria-label="Changed file" value={index} onChange={e => select(Number(e.target.value))}>
-        {files.map((f,i) => <option key={f.path} value={i}>{f.path} · +{f.added} −{f.removed}</option>)}
+        {files.map((f, i) => <option key={f.path} value={i}>{f.path} · +{f.added} −{f.removed}</option>)}
       </select>
       <span>{index + 1} / {files.length}</span>
       <button title="Previous file" disabled={!index} onClick={() => select(index - 1)}><ChevronLeft size={17}/></button>
@@ -24,6 +26,12 @@ export default function Changes({ card, index, select, trace }: {
     <div className="row diffInfo">
       {trace && <button className="historyLink" onClick={() => trace(index)}><History size={15}/>File history</button>}
       <span>{file.rename ? 'Renamed from ' + file.rename : file.status ?? 'Modified'}</span>
+      {file.added > 0 && <span className="plus">+{file.added}</span>}
+      {file.removed > 0 && <span className="minus">−{file.removed}</span>}
+      {sum > 0 && <span className="wtBar" aria-hidden="true">
+        {addPct > 0 && <span className="wtBarAdd" style={{ width: addPct + '%' }}/>}
+        {addPct < 100 && <span className="wtBarDel" style={{ width: (100 - addPct) + '%' }}/>}
+      </span>}
       <code className="end">{revision}</code>
     </div>
     {'omitted' in file && typeof file.omitted === 'string' && <p>{file.omitted}</p>}

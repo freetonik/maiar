@@ -52,7 +52,7 @@ export function ModelPicker({card,trigger,update,close}: {
       const rect = trigger.current!.getBoundingClientRect()
       const left = Math.max(8,Math.min(rect.left-54,innerWidth-el.offsetWidth-8))
       const above = rect.top-el.offsetHeight-8
-      const below = rect.bottom+8
+      const below = rect.bottom+30
       const preferred = above >= 8 || rect.top > innerHeight-rect.bottom ? above : below
       const top = Math.max(8,Math.min(preferred,innerHeight-el.offsetHeight-8))
       Object.assign(el.style,{left:left+'px',top:top+'px'})

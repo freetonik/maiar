@@ -7,16 +7,20 @@ import { createInterface } from 'node:readline'
 import process from 'node:process'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { promisify } from 'node:util'
+import { activityReader } from './agent-activity.mjs'
+import { withImages } from './agent-images.mjs'
 import { antigravityArgs, antigravityModels } from './antigravity.mjs'
 import { piArgs, piModels } from './local-provider.mjs'
 
 const exec = promisify(execFile)
 const active = new Set()
+const imageRuns = new Set()
 let shuttingDown = false
 
 export async function stopAgents() {
   shuttingDown = true
   await Promise.all([...active].map(run => run.stop()))
+  await Promise.allSettled(imageRuns)
 }
 
 export function wireAgentShutdown() {
@@ -95,12 +99,25 @@ export async function subscription(agent,env = process.env,signal) {
 const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 class MissingSession extends Error {}
 
-export async function runAgent(options) {
-  const {resume, history, prompt} = options
+export async function runAgent({images,...options}) {
+  const {agent,resume,history,prompt,cwd,signal} = options
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Empty prompt')
   if (history !== undefined && typeof history !== 'string') throw new Error('Invalid history')
+  if (resume !== undefined && (typeof resume !== 'string' || !sessionId.test(resume) || !history)) {
+    throw new Error('Invalid session')
+  }
+  if (!images?.length) return runTurn(options)
+  if (agent === 'Antigravity') throw new Error('Antigravity cannot read images here. Remove the image or pick another agent.')
+  if (signal?.aborted || shuttingDown) throw new Error('Stopped')
+  const pending = withImages(images,cwd,signal,attachments => runTurn({...options,attachments}))
+  imageRuns.add(pending)
+  try { return await pending }
+  finally { imageRuns.delete(pending) }
+}
+
+async function runTurn(options) {
+  const {resume,history,prompt} = options
   if (resume !== undefined) {
-    if (typeof resume !== 'string' || !sessionId.test(resume) || !history) throw new Error('Invalid session')
     try { return await execute(options) }
     catch (e) {
       // Only retry a rejected resume before execution. Retrying a failed turn
@@ -113,18 +130,20 @@ export async function runAgent(options) {
   return execute({...options, resume:undefined, prompt:input})
 }
 
-async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env,catalog,requested = {}}) {
+async function execute({agent,prompt,explore,resume,cwd,signal,onActivity,attachments = [],env = process.env,catalog,requested = {}}) {
   if (signal?.aborted) throw new Error('Stopped')
   if (shuttingDown) throw new Error('Stopped')
   if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
   const {model,effort} = requested
   const options = catalog?.[agent] ?? []
   const choice = options.find(m => m.id === model)
-  const run = (bin,args,childEnv) => runProcess({bin,args,childEnv,agent,prompt,resume,cwd,signal})
+  const run = (bin,args,input = prompt) => runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity})
   if (agent === 'Local') {
     const pi = choice ?? (!model && options.length === 1 ? options[0] : undefined)
     if (!pi || effort) throw new Error('Choose an available Pi model. Check pi --list-models and restart Maiar.')
-    return run('pi',piArgs(pi.id,explore,resume),env)
+    const args = piArgs(pi.id,explore,resume)
+    if (attachments.length) args.push('--',...attachments.map(({path}) => '@'+path))
+    return run('pi',args)
   }
   if (model && !choice) throw new Error('Unavailable model for ' + agent + '. Choose another model.')
   const codex = agent === 'Codex'
@@ -137,22 +156,38 @@ async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env
     if (agent === 'Claude') args.push('--effort',effort)
     else args.push('-c','model_reasoning_effort=' + JSON.stringify(effort))
   }
-  if (resume) args.push(codex ? 'resume' : '--resume',resume)
-  if (codex) args.push('-')
-  return run(bin,args,env)
+  if (codex) {
+    if (resume) args.push('resume')
+    if (attachments.length) args.push(...attachments.flatMap(({path}) => ['--image',path]),'--')
+    if (resume) args.push(resume)
+    args.push('-')
+  } else if (resume) args.push('--resume',resume)
+  if (agent === 'Claude' && attachments.length) {
+    args.push('--input-format','stream-json')
+    const content = [{type:'text',text:prompt}]
+    for (const {path,type} of attachments) {
+      content.push({type:'image',source:{type:'base64',media_type:type,data:await readFile(path,'base64')}})
+    }
+    return run(bin,args,JSON.stringify({type:'user',message:{role:'user',content},parent_tool_use_id:null})+'\n')
+  }
+  if (agent === 'Antigravity') return run(bin,args,JSON.stringify({event:'user',message:{content:prompt}})+'\n')
+  return run(bin,args)
 }
 
-function runProcess({bin,args,childEnv,agent,prompt,resume,cwd,signal}) {
+function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
   signal?.throwIfAborted()
   if (shuttingDown) throw new Error('Stopped')
   const codex = agent === 'Codex'
+  const reportActivity = typeof onActivity === 'function' ? activityReader(agent,cwd,onActivity) : undefined
   return new Promise((resolve,reject) => {
-    const child = spawn(bin,args,{cwd,env:childEnv,detached:true})
+    const child = spawn(bin,args,{cwd,env,detached:true})
     let output = '', diagnostic = '', actualModel, failure
     let cliSession, started = false
     createInterface({input:child.stdout}).on('line',line => {
+      if (!line.trim()) return
       let event
       try { event = JSON.parse(line) } catch { failure = 'Invalid ' + agent + ' output.'; return }
+      reportActivity?.(event)
       if (agent === 'Antigravity') {
         if (event?.event === 'init') actualModel = event.init?.model
         else if (event?.event === 'step_update') started = true
@@ -253,7 +288,6 @@ function runProcess({bin,args,childEnv,agent,prompt,resume,cwd,signal}) {
       if (!stopping || !send(0)) finish()
     })
     child.stdin.on('error',e => { if (e.code !== 'EPIPE') finish(e) })
-    child.stdin.end(agent === 'Antigravity'
-      ? JSON.stringify({event:'user',message:{content:prompt}}) + '\n' : prompt)
+    child.stdin.end(input)
   })
 }

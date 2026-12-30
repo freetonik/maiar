@@ -1,19 +1,20 @@
 import { useRef, useState } from 'react'
-import { ArrowUp, ChevronDown, FolderTree, Paperclip, Plus, Trash2 } from 'lucide-react'
+import { ArrowUp, ChevronDown, FolderTree, GitBranch, Paperclip, Plus, Trash2, X } from 'lucide-react'
 import { agentLabel, contextIds, draftWidth, type Card } from './graph.ts'
 import { FileChip, Header, Mark } from './cards.tsx'
 import { ExcerptChip } from './diff-lines.tsx'
 import { workspace } from './store.ts'
+import { branchHistory } from './live.ts'
 import { ModelPicker, effortName } from './model-picker.tsx'
 
 type EditorProps = {
   card: Card; byId: Map<string, Card>; picking: boolean
-  activate: () => void; update: (changes: Partial<Card>) => void; toggle: (id: string) => void
+  activate: () => void; closer: () => void; update: (changes: Partial<Card>) => void; toggle: (id: string) => void
   preview: (card: Card) => void; context: () => void; upload: () => void; pick: () => void
-  send: () => void; discard: () => void; tree: () => void
+  send: () => void; discard: () => void; tree: () => void; spot: (id?: string) => void
 }
 
-export function Editor({ card, byId, picking, activate, update, toggle, preview, context, upload, tree, pick, send, discard }: EditorProps) {
+export function Editor({ card, byId, picking, activate, closer, update, toggle, preview, context, upload, tree, pick, send, discard, spot }: EditorProps) {
   const models = card.draft!
   const trigger = useRef<HTMLButtonElement>(null)
   const resize = useRef<{ x: number; width: number; scale: number } | null>(null)
@@ -23,9 +24,12 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
     return [model?.name ?? value?.model ?? agentLabel(agent), value?.effort && effortName(value.effort)].filter(Boolean).join(' · ')
   }).join('   /   ')
   const ids = contextIds(card)
+  const parent = card.excerpt || card.omitParent ? undefined : card.parents[0]
+  const thread = parent ? branchHistory(card,byId) : []
+  const detached = card.omitParent && card.parents.length === 1 && !ids.includes(card.parents[0]) && byId.has(card.parents[0])
   return <div className="composer" onPointerDownCapture={e => {
     if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.target as Element).closest('textarea,button,input,select')) activate()
-  }}>
+  }} onClick={e => { if (e.target instanceof HTMLTextAreaElement) closer() }}>
     <div className="meta row"><Header card={card}/>
       <div className="modeSwitch row" aria-label="Agent permissions">
         {[true,false].map(explore => <button key={String(explore)} aria-pressed={!!card.explore === explore}
@@ -34,18 +38,22 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
       </div>
       <button className="end" title="Discard draft" onClick={discard}><Trash2/></button>
     </div>
-    <textarea id={'draft-' + card.id} aria-label="Prompt" placeholder="Describe a change, review or test…" value={card.text}
-      onChange={e => update({ text: e.target.value, title: e.target.value.trim().slice(0, 40) || 'Untitled prompt' })}
+    <textarea id={'draft-' + card.id} aria-label="Prompt" placeholder={card.explore ? 'Ask about the code. The agent can read but not change anything.' : 'Describe a change, a question or a test…'} value={card.text}
+      onChange={e => update({ text: e.target.value, title: e.target.value.trim().split('\n')[0].slice(0, 60) || 'Untitled prompt' })}
       onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
       }}/>
     <div className="contextRow row">
-      <button data-connect title="Choose agent context" onClick={context}>{card.parents.length && !card.omitParent && !card.excerpt ? 'Thread + context' : 'Context'} · {ids.length}<Plus size={14}/></button>
       <div className="chips row">
         {ids.map(id => card.excerpt?.node === id ? <ExcerptChip key={id} part={card.excerpt} remove={() => toggle(id)}/> :
-          <FileChip key={id} card={byId.get(id)!} open={() => preview(byId.get(id)!)} remove={() => toggle(id)}/>)}
-        {!ids.length && <small>Prompt only</small>}
+          id === parent && thread.length ? <span key={id} className="chip threadChip" title={'The agent sees the ' + thread.length + ' earlier messages on this branch'}
+            onPointerEnter={() => spot(id)} onPointerLeave={() => spot()}>
+            <button onClick={() => preview(byId.get(id)!)}><GitBranch/><span>Thread · {thread.length} {thread.length === 1 ? 'message' : 'messages'}</span></button>
+            <button title="Start fresh, without the earlier messages" onClick={() => { spot(); toggle(id) }}><X/></button></span> :
+          <FileChip key={id} card={byId.get(id)!} open={() => preview(byId.get(id)!)} remove={() => toggle(id)} spot={spot}/>)}
+        {detached && <button className="addThread" title="Include the earlier messages on this branch" onClick={() => toggle(card.parents[0])}><Plus size={13}/>Thread</button>}
       </div>
+      <button className="addContext" data-connect title="Click to choose context, or drag to a node" onClick={context}><Plus size={13}/>Context</button>
     </div>
     <div className="controls row">
       <button title="Attach local files" onClick={upload}><Paperclip size={18}/></button>
@@ -57,7 +65,7 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
     </div>
     <button className="resizeDraft" aria-label="Resize draft width" title="Drag to resize · Double-click to reset"
       onPointerDown={e => {
-        if (e.button !== 0) return
+        if (e.button !== 0 || e.currentTarget.closest('.hand')) return
         const node = e.currentTarget.closest('article')!
         resize.current = { x:e.clientX, width:node.offsetWidth, scale:node.getBoundingClientRect().width/node.offsetWidth }
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -70,7 +78,10 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
       }}
       onDoubleClick={() => update({width:undefined})}
       onKeyDown={e => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') update({width:draftWidth(draftWidth(card.width) + (e.key === 'ArrowLeft' ? -32 : 32))})
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        e.stopPropagation()
+        update({width:draftWidth(draftWidth(card.width) + (e.key === 'ArrowLeft' ? -32 : 32))})
       }}/>
     {picking && <ModelPicker card={card} trigger={trigger} update={update} close={pick}/>}
   </div>

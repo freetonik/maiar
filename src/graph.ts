@@ -6,7 +6,9 @@ export type AgentName = 'Codex' | 'Claude' | 'Antigravity' | 'Local'
 export const agentLabel = (agent: string) => agent === 'Local' ? 'Pi' : agent
 export type Point = { x: number; y: number }
 export type Camera = Point & { zoom: number }
-export type Asset = { name: string; url: string; type: string }
+export type Asset = { name: string; url: string; type: string; width?: number; height?: number }
+export const tints = ['yellow','green','blue','violet','rose'] as const
+export type Tint = typeof tints[number]
 export type ModelSettings = { model?: string; effort?: string }
 export type Card = Point & {
   id: string
@@ -20,6 +22,8 @@ export type Card = Point & {
   changes?: LiveDiff[]
   draft?: AgentName[]
   width?: number
+  height?: number
+  tint?: Tint
   settings?: Partial<Record<AgentName, ModelSettings>>
   requested?: ModelSettings
   actualModel?: string
@@ -49,9 +53,50 @@ export function size(card: Card) {
   switch (card.kind) {
     case 'group': return { w: 288, h: 104 }
     case 'prompt': return card.draft ? { w: draftWidth(card.width), h: 238 } : { w: 304, h: card.refs?.length || card.excerpt ? 209 : 158 }
-    case 'resource': return { w: 290, h: card.paths ? 83 + 25*Math.min(4,card.paths.length) : 222 }
-    case 'note': return { w: 334, h: 216 }
+    case 'resource': {
+      const image = picture(card)
+      if (image) return { w: card.width ?? 320, h: Math.round((card.width ?? 320) * image.height! / image.width!) }
+      return { w: 290, h: card.paths ? 83 + 25*Math.min(4,card.paths.length) : 222 }
+    }
+    case 'note': return { w: card.width ?? 334, h: card.height ?? 216 }
   }
+}
+
+// A single image with known dimensions is drawn as itself, not as a file.
+export function picture(card: Card) {
+  const file = card.files?.length === 1 ? card.files[0] : undefined
+  return file?.width && file.height && file.type.startsWith('image/') ? file : undefined
+}
+
+export const written = (card: Card) => card.kind === 'note' && !card.agent && !card.snippet
+export const resizable = (card: Card) => card.kind === 'note' || !!picture(card)
+
+// Resize from the bottom right corner. Images keep their proportions.
+export function resized(card: Card, w: number, h: number): Pick<Card,'width'|'height'> {
+  const image = picture(card)
+  if (image) return { width: Math.round(Math.max(96,Math.min(1400,Math.max(w,h*image.width!/image.height!)))) }
+  return { width: Math.round(Math.max(220,Math.min(1100,w))), height: Math.round(Math.max(110,Math.min(1200,h))) }
+}
+
+export function noteTitle(text: string) {
+  return text.split('\n').map(line => line.replace(/^[\s#>*+-]+(\[[ x]\]\s*)?/,'').replace(/[*_`~]/g,'').trim()).find(Boolean)?.slice(0,60) ?? 'Empty note'
+}
+
+// The closest node in a direction, for arrow keys. Prefer nodes straight ahead.
+export function neighbor(cards: Card[], from: Card, dx: number, dy: number) {
+  const center = (c: Card) => ({ x:c.x + size(c).w/2, y:c.y + size(c).h/2 })
+  const a = center(from)
+  let best: Card | undefined, closest = Infinity
+  for (const c of cards) {
+    if (c.id === from.id) continue
+    const b = center(c)
+    const ahead = (b.x-a.x)*dx + (b.y-a.y)*dy, aside = Math.abs((b.x-a.x)*dy) + Math.abs((b.y-a.y)*dx)
+    if (ahead <= 8 || aside > ahead*2.2) continue
+    const linked = c.parents.includes(from.id) || from.parents.includes(c.id)
+    const distance = (ahead + aside*2) * (linked ? .6 : 1)
+    if (distance < closest) { closest = distance; best = c }
+  }
+  return best
 }
 
 export function related(cards: Card[], roots: string | string[], upstream = false) {
@@ -98,6 +143,14 @@ export function quotedText(text: string) {
   return text.replace(/^/gm, '> ') + '\n\n'
 }
 
+// Pan just enough to bring something into view. Leave the zoom alone.
+export function nudge(cam: Camera, box: Point & { w: number; h: number }, width: number, height: number): Camera {
+  const shift = (start: number, length: number, near: number, far: number) =>
+    length > far-near ? (near+far-length)/2 - start : start < near ? near-start : start+length > far ? far-start-length : 0
+  return { ...cam, x: cam.x + shift(cam.x + box.x*cam.zoom, box.w*cam.zoom, 40, width-40),
+    y: cam.y + shift(cam.y + box.y*cam.zoom, box.h*cam.zoom, 92, height-104) }
+}
+
 export function fit(cards: Card[], width: number, height: number, max = 1.12): Camera {
   const narrow = width < 700
   const space = height - (narrow ? 264 : 245)
@@ -107,7 +160,7 @@ export function fit(cards: Card[], width: number, height: number, max = 1.12): C
 }
 
 export function zoomAt(cam: Camera, amount: number, p: Point) {
-  const zoom = Math.min(2.4, Math.max(.02, cam.zoom * amount))
+  const zoom = Math.min(2.4, Math.max(Math.min(.05,cam.zoom), cam.zoom * amount))
   return { zoom, x: p.x - (p.x - cam.x) * zoom / cam.zoom, y: p.y - (p.y - cam.y) * zoom / cam.zoom }
 }
 
@@ -131,6 +184,18 @@ export function place(cards: Card[], card: Card, { w, h } = size(card), gap = 45
     if (start - above + gap <= card.y - start) card.y = above
   }
   return card
+}
+
+// Notes, images and code land in the closest free spot, so nothing gets covered.
+export function settle(cards: Card[], card: Card, gap = 24) {
+  const { w, h } = size(card), reach = 1400
+  const near = cards.map(c => ({ x:c.x, y:c.y, ...size(c) }))
+    .filter(c => c.x < card.x + w + reach && c.x + c.w > card.x - reach && c.y < card.y + h + reach && c.y + c.h > card.y - reach)
+  const free = (x: number, y: number) => near.every(c => x + w + gap <= c.x || c.x + c.w + gap <= x || y + h + gap <= c.y || c.y + c.h + gap <= y)
+  const xs = [card.x,...near.flatMap(c => [c.x - w - gap,c.x + c.w + gap])], ys = [card.y,...near.flatMap(c => [c.y - h - gap,c.y + c.h + gap])]
+  const spots = xs.flatMap(x => ys.map(y => ({ x, y, d:Math.hypot(x-card.x,y-card.y) }))).sort((a,b) => a.d - b.d)
+  const spot = spots.find(s => free(s.x,s.y))
+  return Object.assign(card,spot && { x:Math.round(spot.x), y:Math.round(spot.y) })
 }
 
 export function alternatives(cards: Card[], card: Card) {
@@ -160,6 +225,21 @@ export function removeCards(cards: Card[], removed: Set<string>) {
   })
 }
 
+// Drop links to nodes that are gone, however they went.
+export function connected(project: Project): Project {
+  const ids = new Set(project.cards.map(c => c.id))
+  const known = (id: string) => ids.has(id)
+  const cards = project.cards.map(c => {
+    const parents = !c.parents.every(known), refs = !(c.refs ?? []).every(known), excerpt = !!c.excerpt && !known(c.excerpt.node)
+    return parents || refs || excerpt ? { ...c, ...(parents && { parents:c.parents.filter(known) }), ...(refs && { refs:c.refs!.filter(known) }), ...(excerpt && { excerpt:undefined }) } : c
+  })
+  const groups = project.groups?.flatMap(g => {
+    const members = g.members.filter(known)
+    return members.length === g.members.length ? [g] : members.length ? [{ ...g, members }] : []
+  })
+  return { ...project, cards, groups, sessions:project.sessions.map(s => s.root && !known(s.root) ? { ...s, root:undefined } : s) }
+}
+
 export function visible(cards: Card[], s: Session) {
   if (s.id === overview.id) return cards
   const roots = cards.filter(c => c.session === s.id && c.kind === 'prompt').map(c => c.id)
@@ -182,7 +262,7 @@ export function sessionEntry(cards: Card[], session: Session, narrow: boolean) {
 export function turn(cards: Card[], position: Point | Card, text: string, refs: string[], models: readonly AgentName[], parent?: Card) {
   const draft = 'id' in position ? position : undefined
   const prompt: Card = {
-    id: draft?.id ?? uid(), kind: 'prompt', title: text.slice(0, 32), text, refs,
+    id: draft?.id ?? uid(), kind: 'prompt', title: text.trim().split('\n')[0].slice(0, 60), text, refs,
     time: now(), parents: draft?.parents ?? (parent ? [parent.id] : []),
     x: position.x, y: position.y, session: draft?.session, omitParent: draft?.omitParent,
     excerpt: draft?.omitParent ? undefined : draft?.excerpt,

@@ -42,11 +42,12 @@ test('source reads and Git changes are limited to project files and include unst
 })
 
 test('recognize file mentions and line links while leaving code blocks alone', () => {
-  const root = {type:'root',children:[{type:'text',value:'Look at src/foo.ts:23 and bar.js.'},{type:'inlineCode',value:'a/b.ts#L42'},{type:'code',value:'a.ts'}]}
+  const root = {type:'root',children:[{type:'text',value:'Look at src/foo.ts:23 and bar.js, e.g. 0.4 ms, 1.5x or v2.0.1.'},{type:'inlineCode',value:'a/b.ts#L42'},{type:'code',value:'a.ts'}]}
   linkPaths()(root)
   assert.deepEqual(root.children.filter(c => c.type === 'link').map(c => c.url),['src/foo.ts:23','bar.js','a/b.ts#L42'])
   assert.deepEqual(fileLocation('/project/src/a.ts:12:4','/project'),{path:'src/a.ts',line:12})
   assert.deepEqual(fileLocation('./some%20file.js#L42-L60','/project'),{path:'some file.js',line:42})
+  assert.deepEqual(fileLocation('IDEAS.md:19–21','/project'),{path:'IDEAS.md',line:19})
   assert.equal(fileLocation('../other','/project'),undefined)
 })
 

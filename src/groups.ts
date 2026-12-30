@@ -107,10 +107,11 @@ export function dropNodes(project: Project, moving: Set<string>, frames: GroupFr
   return {...project,cards,groups}
 }
 
-// Treat complete groups as rigid blocks so arranging preserves their layout.
+// Conversations read left to right with their branches stacked. Loose nodes go in rows below.
+// Complete groups are rigid blocks, so arranging preserves their layout.
 export function arrange(cards: Card[], selection: string[], frames: GroupFrame[]) {
   const ids = new Set(selection)
-  const blocks = []
+  const blocks: {members:Card[];rect:GroupFrame['rect']}[] = []
   for (const f of frames) {
     if (!f.members.every(c => ids.has(c.id))) continue
     blocks.push({members:f.members,rect:f.rect})
@@ -118,17 +119,53 @@ export function arrange(cards: Card[], selection: string[], frames: GroupFrame[]
   }
   for (const c of cards) if (ids.has(c.id)) blocks.push({members:[c],rect:{x:c.x,y:c.y,...size(c)}})
   if (blocks.length < 2) return cards
-  const columns = Math.ceil(Math.sqrt(blocks.length))
+  type Block = typeof blocks[number]
   const left = Math.min(...blocks.map(b => b.rect.x))
   let y = Math.min(...blocks.map(b => b.rect.y))
   const positions = new Map<string,Point>()
+  const put = ({members,rect}: Block, x: number, y: number) => {
+    for (const c of members) positions.set(c.id,{x:Math.round(x+c.x-rect.x),y:Math.round(y+c.y-rect.y)})
+  }
   blocks.sort((a,b) => selection.indexOf(a.members[0].id)-selection.indexOf(b.members[0].id))
-  for (let i=0;i<blocks.length;i+=columns) {
-    const row = blocks.slice(i,i+columns)
+
+  const owner = new Map(blocks.flatMap(b => b.members.map(c => [c.id,b] as const)))
+  const parent = new Map<Block,Block>(), children = new Map<Block,Block[]>()
+  for (const block of blocks) {
+    const from = block.members.flatMap(c => c.parents).map(id => owner.get(id)).find(b => b && b !== block)
+    let above = from
+    while (above && above !== block) above = parent.get(above)
+    if (!from || above) continue
+    parent.set(block,from)
+    children.set(from,[...children.get(from) ?? [],block])
+  }
+  const heights = new Map<Block,number>()
+  const spread = (b: Block) => (children.get(b) ?? []).reduce((sum,c) => sum + height(c) + 64,-64)
+  function height(b: Block): number {
+    const known = heights.get(b) ?? Math.max(b.rect.h,spread(b))
+    heights.set(b,known)
+    return known
+  }
+  function branchOut(b: Block, x: number, top: number) {
+    put(b,x,top + (height(b)-b.rect.h)/2)
+    let at = top + (height(b)-spread(b))/2
+    for (const child of (children.get(b) ?? []).sort((a,b) => a.rect.y-b.rect.y)) {
+      branchOut(child,x+b.rect.w+110,at)
+      at += height(child) + 64
+    }
+  }
+  for (const root of blocks) if (children.has(root) && !parent.has(root)) {
+    branchOut(root,left,y)
+    y += height(root) + 110
+  }
+
+  const loose = blocks.filter(b => !children.has(b) && !parent.has(b))
+  const columns = children.size ? 5 : Math.ceil(Math.sqrt(loose.length))
+  for (let i=0;i<loose.length;i+=columns) {
+    const row = loose.slice(i,i+columns)
     let x = left
-    for (const {members,rect} of row) {
-      for (const c of members) positions.set(c.id,{x:x+c.x-rect.x,y:y+c.y-rect.y})
-      x += rect.w + 80
+    for (const block of row) {
+      put(block,x,y)
+      x += block.rect.w + 80
     }
     y += Math.max(...row.map(b => b.rect.h)) + 96
   }

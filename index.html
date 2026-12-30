@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/maiar.svg">
   <title>Maiar</title>
+  <style>html{background:#f6f7f9}html[data-theme=dark]{background:#131518;color-scheme:dark}</style>
+  <script>
+    // Pick the theme before the first paint. src/settings.ts takes over from here.
+    let theme
+    try { theme = JSON.parse(localStorage.getItem('maiar-settings')).theme } catch {}
+    if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    document.documentElement.dataset.theme = theme
+  </script>
 </head>
 <body style="margin:0"><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

@@ -1,4 +1,4 @@
-import { busy, type Card, type Session, type Project } from './graph.ts'
+import { busy, connected, type Card, type Session, type Project } from './graph.ts'
 
 type OldCard = Card & { experiment?: unknown; worktree?: unknown; runNow?: boolean; planStep?: object; checkpoints?: unknown; dependencies?: string[] }
 type OldSession = Session & { experiment?: unknown }
@@ -6,7 +6,7 @@ type OldSession = Session & { experiment?: unknown }
 export function restoreLive(project: {cards: OldCard[]; sessions: OldSession[]; groups?: Project['groups']}): Project {
   const sessions = new Map(project.sessions.map(session => [session.id,session]))
   const ids = new Set(project.cards.map(card => card.id))
-  return {
+  return connected({
     ...project,
     sessions:project.sessions.map(({id,name,root}) => ({id,name,root})),
     // Legacy properties are intentionally removed from restored cards.
@@ -24,5 +24,5 @@ export function restoreLive(project: {cards: OldCard[]; sessions: OldSession[]; 
       }
       return card
     }),
-  }
+  })
 }

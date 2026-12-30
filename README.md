@@ -16,10 +16,14 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 ## On the canvas
 
-- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes.
+- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. The node shows what the agent is doing while it runs.
+- Press `N` for a note. Paste or drop text, images and files anywhere.
+- Blue links carry the conversation. Violet links carry extra context. Drag the violet link on a draft to any node to attach it, and check the chips for what the agent will receive.
 - Open **Files** or click a path in a reply. Select lines to ask a question or pin a snippet.
 - Continue from a reply or branch from an earlier node. Shift-select nodes to move, group, or arrange them.
-- Click the Git branch to review all changes. Press `?` for more controls.
+- Click the Git branch to review all changes.
+
+`Ctrl/⌘ K` finds nodes, files and actions. `Ctrl/⌘ Z` undoes canvas edits, not file changes. Press `?` for everything else. Theme and scroll behavior are in settings.
 
 **All branches share one checkout.** Stopping a run leaves edits on disk. Use trusted projects and back up your work first.
 
@@ -27,7 +31,7 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 Copy [`.env.example`](.env.example) to `.env.local` for optional settings. Pass `--port 4180` after `npm run live --` to override `MAIAR_PORT`.
 
-For [Antigravity](https://antigravity.google/docs/cli/headless/), install `agy` on your PATH and sign in. Maiar loads `agy models` at startup. Explore uses plan mode and denies writes, commands, MCP, browser execution and downloads. Edit uses accept-edits mode.
+For [Antigravity](https://antigravity.google/docs/cli/headless/), install `agy` on your PATH and sign in. Maiar loads `agy models` at startup. Explore uses plan mode and denies writes, commands, MCP, browser execution and downloads. Edit uses accept-edits mode. It can’t receive images from Maiar.
 
 At startup, Maiar looks for [Pi](https://pi.dev/) on `PATH` and lists models offline with extensions disabled. **Pi appears in the picker only if discovery succeeds and returns models.** If it’s missing, run this in the same terminal you use to start Maiar, then restart Maiar after fixing any errors or changing models.
 

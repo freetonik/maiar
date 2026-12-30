@@ -1,4 +1,4 @@
-const reference = /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)?$/
+const reference = /^(.*?)(?::(\d+)(?:[:–-]\d+)?|#L(\d+)(?:-L?\d+)?)?$/
 
 export function fileLocation(value: string,cwd: string) {
   try { value = decodeURIComponent(value) } catch { return }
@@ -12,7 +12,7 @@ export function fileLocation(value: string,cwd: string) {
 
 type Node = {type:string; value?:string; children?:Node[]; url?:string}
 export function linkPaths() {
-  const pattern = /(?<![\w/.:])(?:\.?\/)?(?:[\w.@+-]+\/)*[\w@+-]+\.[a-zA-Z0-9]{1,10}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?![\w/])/g
+  const pattern = /(?<![\w/.:])(?!(?:e\.g|i\.e)\b)(?:\.?\/)?(?:[\w.@+-]+\/)*[\w@+-]+\.[a-zA-Z][a-zA-Z0-9]{0,9}(?::\d+(?:[:–-]\d+)?|#L\d+(?:-L?\d+)?)?(?![\w/])/g
   function visit(node: Node) {
     if (!node.children || node.type === 'link' || node.type === 'linkReference') return
     node.children = node.children.flatMap(child => {

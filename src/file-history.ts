@@ -4,7 +4,7 @@ export type FileDiff = { path: string; hunks: string; added: number; removed: nu
 export type LiveDiff = FileDiff & { beforeId?: string; afterId?: string; omitted?: string }
 export type LegacyDiff = FileDiff & { before?: string; after?: string; omitted?: string }
 
-type Step = LiveDiff & { id: string; index: number; title: string }
+type Step = LiveDiff & { id: string; index: number; title: string; agent?: string }
 export type History = { path: string; steps: Step[] }
 
 export function fileHistories(cards: Card[]): History[] {
@@ -13,7 +13,7 @@ export function fileHistories(cards: Card[]): History[] {
     card.changes?.forEach((file, index) => {
       const old = file.rename || file.path
       const history = paths.get(old) ?? { path: old, steps: [] }
-      history.steps.push({ ...file, id: card.id, title: card.title, index })
+      history.steps.push({ ...file, id: card.id, title: card.title, agent: card.agent, index })
       history.path = file.path
       paths.delete(old)
       paths.set(file.path, history)
