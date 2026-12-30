@@ -21,6 +21,7 @@ export type Card = Point & {
   settings?: Partial<Record<AgentName, ModelSettings>>
   requested?: ModelSettings
   actualModel?: string
+  cliSession?: string
   omitParent?: boolean
   files?: Asset[]
   paths?: string[]

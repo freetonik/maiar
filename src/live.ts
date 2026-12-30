@@ -34,3 +34,64 @@ export function livePrompt(draft: Card, byId: Map<string, Card>) {
     inputs.join('\n\n---\n\n') + '\n\nCurrent request\n' : ''
   return context + draft.text.trim()
 }
+
+// Follow only the continuation edge. A quoted selection, diff excerpt or
+// explicitly detached parent starts a new conversation, even on later turns.
+function branchHistory(draft: Card, byId: Map<string, Card>) {
+  const turns: Card[] = []
+  const seen = new Set([draft.id])
+  let node = draft
+  while (!node.omitParent && !node.excerpt && node.parents?.length === 1) {
+    const parent = byId.get(node.parents[0])
+    if (!parent || seen.has(parent.id) || parent.files || parent.paths || parent.draft) break
+    if (parent.run && parent.run !== 'Complete') break
+    seen.add(parent.id)
+    turns.push(parent)
+    node = parent
+  }
+  return turns.reverse()
+}
+
+function transcript(turns: Card[], budget: number) {
+  const lines = turns.map(c => (c.agent ?? 'You') + '\n' + c.text)
+  const full = lines.join('\n\n')
+  if (full.length <= budget) return full
+
+  // Keep the original goal and recent messages verbatim. Use short extracts
+  // from intervening turns without making a second, billable model call.
+  const goal = lines[0].slice(0, Math.floor(budget / 8))
+  const recent = full.slice(-Math.floor(budget * 0.65))
+  const middle = full.slice(goal.length, full.length - recent.length)
+  const extracts = middle.split(/\n\n(?=You\n|Codex\n|Claude\n|Local\n)/)
+    .map(line => line.slice(0,240)).join('\n…\n').slice(0, Math.floor(budget / 6))
+  return [goal, '[Older history condensed to excerpts]', extracts, '…', recent].join('\n')
+}
+
+export function conversation(draft: Card, byId: Map<string, Card>) {
+  const turns = branchHistory(draft,byId)
+  const parent = turns.at(-1)
+  const prompt = livePrompt(parent ? {...draft, omitParent:true} : draft, byId)
+  if (!parent) return {prompt}
+
+  // Leave room for the request envelope under the server's 256k JSON limit.
+  const remaining = 254000 - JSON.stringify(prompt).length
+  if (remaining < 1024) throw new Error('Remove some context to leave room for conversation history.')
+  let budget = Math.min(64000, remaining)
+  let history = transcript(turns,budget)
+  while (JSON.stringify(history).length > remaining) {
+    budget = Math.floor(budget / 2)
+    history = transcript(turns,budget)
+  }
+  // Sent children include pending runs and the original prompt on retry.
+  // An unsent draft or a detached prompt has not continued this thread.
+  const branched = Array.from(byId.values()).some(c => c.kind === 'prompt' && !c.draft &&
+    !c.omitParent && !c.excerpt && c.parents[0] === parent.id)
+  return {prompt, history, agent:parent.agent, parentId:parent.id,
+    cliSession:branched ? undefined : parent.cliSession}
+}
+
+export function agentInput(request: ReturnType<typeof conversation>, agent: Card['agent']) {
+  const {prompt, history} = request
+  const resume = request.agent === agent ? request.cliSession : undefined
+  return {prompt, history, resume}
+}

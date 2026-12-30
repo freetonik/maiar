@@ -31,13 +31,13 @@ Keep the terminal and the browser tab open while agents run. Press Ctrl+C in the
 
 ### Use another port
 
-Set `MAIAR_PORT` to run on another port, for example to open two projects at once:
+Use `--port` to open another project on a different port:
 
 ```sh
-MAIAR_PORT=4180 npm run live -- /absolute/path/to/another/project
+npm run live -- --port 4180 /absolute/path/to/another/project
 ```
 
-You can also set it in `.env.local`. Each port has its own canvas because browsers store data per address.
+To change the default, set `MAIAR_PORT` in your shell or copy `.env.example` to `.env.local` and edit it. The `--port` option takes precedence. Each port has its own canvas because browsers store data per address.
 
 ### Start from the project folder
 
@@ -63,6 +63,14 @@ Use the port and authentication settings shown by your server. Restart Maiar and
 
 Write a prompt, choose one or more agents, and press Enter or the send button. The agents edit the project folder you opened. Runs in the same project happen one after another. Stop ends a run, leaves its edits on disk and shows them in the result’s Diff. Closing the tab also stops runs, but their diff is not saved. Binary files and files over 1 MiB are listed in Diff without their contents. Drag a draft’s blue connector to another node to add it as context.
 
+### Continue a conversation
+
+Reply to an agent node to continue from that point. A same-agent follow-up at the tip of a thread resumes the existing CLI session, including its tool history. This also works for Local runs through Codex. Branching from an earlier reply or retrying a prompt starts a new session with the branch text up to that point. All branches still see the same working directory and edits.
+
+Switching agents sends the new provider the prompts and replies along that branch. Maiar also uses this text when a saved session is missing, a previous continuation was interrupted, or the reply predates session storage. Replay is limited to 64,000 characters, less for large requests. Longer histories keep the opening goal, excerpts from older turns and the latest text. Replay omits tool logs and past attachments. Link any files or other nodes you want to send again.
+
+Remove the parent chip to start fresh. Quoting text or selecting a diff excerpt also starts a fresh conversation with just the selection and any other inputs you add. Linking a node as extra context includes that node alone.
+
 ## Coming from an earlier version
 
 Checkpoints and worktrees were removed. Saved canvases still open, deferred drafts become normal drafts, and dependency links become context links.
@@ -76,12 +84,13 @@ Maiar leaves old worktree folders and the Git refs under `refs/worktree/maiar/` 
 | Data | Where it lives |
 | --- | --- |
 | Canvas nodes, drafts, replies, links, diffs, and dropped files | IndexedDB in your browser profile. Maiar uses the `maiar` database, with a record per absolute project path. |
+| Agent conversations | Maiar saves CLI session IDs and tracks the latest reply for each session in IndexedDB. The CLIs store their own session histories on disk, which may include prompts, attachments and tool output. Deleting a canvas or node does not erase those histories. |
 | Subscription credentials | The Codex and Claude CLIs manage their own logins. Maiar does not store those credentials in the canvas. |
 | Local model settings and API key | Environment variables or `.env.local` in the Maiar clone. The key stays out of the web bundle and canvas. Keep it out of Git. |
 
 Maiar Live listens on `127.0.0.1` and uses a local browser connection. Maiar has no hosted canvas storage or telemetry. Clearing browser site data removes the canvas for that origin. It leaves project files on disk.
 
-A run passes the prompt and selected reference material to the chosen agent. Attached text may be included in the prompt. Project file chips pass relative paths. The agent can read files in its checkout, including ignored files, and may send file contents or tool results to its model provider. Cloud subscription runs use the provider’s service and data terms. The **Local** option sends inference requests to the configured model server. That server and the agent CLI have their own settings and logs.
+A run passes the prompt, conversation history and selected reference material to the chosen agent. Attached text may be included in the prompt. Project file chips pass relative paths. The agent can read files in its checkout, including ignored files, and may send file contents or tool results to its model provider. Cloud subscription runs use the provider’s service and data terms. The **Local** option sends inference requests to the configured model server. That server and the agent CLI have their own settings and logs.
 
 ## Development
 

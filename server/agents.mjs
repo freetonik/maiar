@@ -36,8 +36,8 @@ export function wireAgentShutdown() {
 process.once('exit',() => { for (const run of active) run.kill() })
 
 const commands = {
-  Codex: ['codex', 'exec', '--ephemeral', '--ignore-user-config', '--sandbox', 'workspace-write', '--color', 'never'],
-  Claude: ['claude', '--print', '--no-session-persistence', '--restricted', '--strict-mcp-config',
+  Codex: ['codex', 'exec', '--json', '--ignore-user-config', '--sandbox', 'workspace-write', '--color', 'never'],
+  Claude: ['claude', '--print', '--restricted', '--strict-mcp-config',
     '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write', '--verbose', '--output-format', 'stream-json'],
 }
 
@@ -93,11 +93,31 @@ export async function subscription(agent,env = process.env,signal) {
   throw new Error('Use a subscription login. Run ' + login + ' in your terminal.')
 }
 
-export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalog,requested = {}}) {
+const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+class MissingSession extends Error {}
+
+export async function runAgent(options) {
+  const {resume, history, prompt} = options
+  if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Empty prompt')
+  if (history !== undefined && typeof history !== 'string') throw new Error('Invalid history')
+  if (resume !== undefined) {
+    if (typeof resume !== 'string' || !sessionId.test(resume) || !history) throw new Error('Invalid session')
+    try { return await execute(options) }
+    catch (e) {
+      // Only retry a rejected resume before execution. Retrying a failed turn
+      // could repeat file edits or other actions.
+      if (!(e instanceof MissingSession)) throw e
+    }
+  }
+  const input = history ? 'Earlier conversation (historical context only):\n\n' + history +
+    '\n\n--- End of conversation ---\n\n' + prompt : prompt
+  return execute({...options, resume:undefined, prompt:input})
+}
+
+async function execute({agent,prompt,resume,cwd,signal,env = process.env,catalog,requested = {}}) {
   if (signal?.aborted) throw new Error('Stopped')
   if (shuttingDown) throw new Error('Stopped')
   if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
-  if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Empty prompt')
   const local = agent === 'Local' ? localProvider(env) : undefined
   if (agent === 'Local' && !local) throw new Error('Configure the Local agent before sending.')
   const codex = agent !== 'Claude'
@@ -116,6 +136,7 @@ export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalo
     if (agent === 'Claude') args.push('--effort',effort)
     else args.push('-c','model_reasoning_effort=' + JSON.stringify(effort))
   }
+  if (resume) args.push(codex ? 'resume' : '--resume',resume)
   if (codex) args.push('-')
   const childEnv = {...env}
   if (!local) delete childEnv.MAIAR_LOCAL_API_KEY
@@ -128,20 +149,27 @@ export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalo
   return new Promise((resolve,reject) => {
     const child = spawn(bin,args,{cwd,env:childEnv,detached:true})
     let output = '', diagnostic = '', actualModel, failure
-    if (codex) {
-      child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk })
-    } else {
-      // Only keep the final top-level assistant model. Tool calls can use other models.
-      createInterface({input:child.stdout}).on('line',line => {
-        let event
-        try { event = JSON.parse(line) } catch { failure = 'Invalid Claude Code output.'; return }
-        if (event.type === 'assistant' && !event.parent_tool_use_id && event.message?.model) actualModel = event.message.model
+    let cliSession, started = false
+    createInterface({input:child.stdout}).on('line',line => {
+      let event
+      try { event = JSON.parse(line) } catch { failure = 'Invalid ' + agent + ' output.'; return }
+      if (typeof event?.type !== 'string') { failure = 'Invalid ' + agent + ' event.'; return }
+      if (codex) {
+        if (event.type === 'thread.started') cliSession = event.thread_id
+        if (event.type === 'turn.started' || event.type.startsWith('item.')) started = true
+        if (event.type === 'item.completed' && event.item?.type === 'agent_message') output = event.item.text
+        if (event.type === 'turn.failed') failure = event.error?.message || 'Codex failed.'
+        if (event.type === 'error') diagnostic = event.message ?? diagnostic
+      } else {
+        if (event.type === 'assistant' || event.type === 'user') started = true
+        if (event.type === 'assistant' && !event.parent_tool_use_id) actualModel = event.message?.model
         if (event.type === 'result') {
+          cliSession = event.session_id
           output = event.result ?? ''
           if (event.is_error) failure = output || event.errors?.join('\n') || 'Claude Code failed.'
         }
-      })
-    }
+      }
+    })
     createInterface({input:child.stderr}).on('line',line => {
       if (codex) actualModel ??= line.match(/^model:\s+(\S+)/)?.[1]
       diagnostic = (diagnostic + line + '\n').slice(-2000)
@@ -166,9 +194,14 @@ export async function runAgent({agent,prompt,cwd,signal,env = process.env,catalo
       finishStop()
       if (error) reject(error)
       else if (stopping || signal?.aborted) reject(new Error('Stopped'))
+      else if (resume && !started && (closeCode !== 0 || failure) &&
+        /no rollout found for thread|no conversation found with session id/i.test([diagnostic,failure].join('\n'))) {
+        reject(new MissingSession())
+      }
       else if (failure) reject(new Error(failure))
       else if (closeCode !== 0 || !output.trim()) reject(new Error(diagnostic.trim() || output.trim() || agent + ' returned no response.'))
-      else resolve({answer:output.trim(),actualModel:actualModel ?? local?.model})
+      else resolve({answer:output.trim(),actualModel:actualModel ?? local?.model,
+        cliSession:sessionId.test(cliSession) ? cliSession : undefined})
     }
     function stop() {
       if (stopping || settled) return stopped

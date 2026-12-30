@@ -15,10 +15,10 @@ import { DiffContext, ExcerptChip } from './diff-lines.tsx'
 import { availableAgents, Editor, ContextPicker } from './drafts.tsx'
 import { Header, Tile, Content, FileChip } from './cards.tsx'
 import { LinkPreview, Links, MapView, usePan } from './canvas.tsx'
-import { load, save, read, workspace, writeTexts } from './store.ts'
+import { claimSession, load, save, read, workspace, writeTexts } from './store.ts'
 import { convertChanges } from './change-texts.ts'
 import type { LegacyDiff } from './file-history.ts'
-import { continuation, livePrompt, projectPaths } from './live.ts'
+import { agentInput, continuation, conversation, projectPaths } from './live.ts'
 import { QuoteAction } from './quote.tsx'
 
 type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | { card: Card; at: Point } | null
@@ -289,17 +289,22 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       if (!response.ok) throw new Error('Stop failed')
     } catch { controller.abort() }
   }
-  async function run(card: Card, prompt: string) {
+  async function run(card: Card, request: ReturnType<typeof conversation>) {
     const controller = new AbortController()
     runs.current.set(card.id, controller)
     try {
+      const input = agentInput(request,card.agent)
+      if (input.resume && request.parentId) {
+        const claimed = await claimSession(input.resume,request.parentId,card.id).catch(() => false)
+        if (!claimed) input.resume = undefined
+      }
       const response = await fetch('/agent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agent: card.agent, prompt, project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
+        body: JSON.stringify({ agent: card.agent, ...input, project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
       update(card.id, { run: 'Running', text: stopping.current.has(card.id) ? 'Stopping…' : 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel, stopped } = await response.json()
+      const { answer, error, warning, files, actualModel, cliSession, stopped } = await response.json()
       let changes
       try {
         const converted = await convertChanges((files ?? []) as LegacyDiff[])
@@ -316,7 +321,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       }
       if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.' }); return }
       update(card.id, { run: stopped ? 'Stopped' : error ? 'Failed' : 'Complete', text: [stopped ? 'Stopped by you.' : error || answer,warning].filter(Boolean).join('\n\n'),
-        changes, actualModel, time: now() })
+        changes, actualModel, cliSession, time: now() })
     } catch (e) {
       update(card.id, controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
         { run: 'Failed', text: String(e) })
@@ -328,8 +333,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   function send(draft: Card) {
     const text = draft.text.trim()
     if (!text || !draft.draft) return
-    let request = ''
-    try { request = livePrompt(draft, byId) }
+    let request
+    try { request = conversation(draft, byId) }
     catch (e) { fail(String(e)); return }
     const [prompt, ...results] = turn(cards, draft, text, draft.refs ?? [], draft.draft)
     const root = (s: Session) => s.id === draft.session && !s.root && s.id !== overview.id ? { ...s, root: prompt.id } : s
@@ -346,7 +351,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     if (!card.agent || !card.run) return
     const parent = byId.get(card.parents[0])!
     const [,result] = turn(cards, parent, parent.text, parent.refs ?? [], [card.agent])
-    void run(result, livePrompt(parent,byId))
+    try { void run(result, conversation(parent,byId)) }
+    catch (e) { fail(String(e)); return }
     setProject(p => ({ ...p, cards: [...p.cards, result] }))
     setMenu(null)
     if (card.id === session.root) changeSession(overview)
@@ -661,7 +667,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         </div></div>
       : modal === 'help' ? <div className="guide">
         <h2>Working in Maiar</h2>
-        <p>Live agents use your CLI accounts in {workspace.cwd}. Each request sends the prompt and selected context to each chosen provider. Agents edit this checkout directly. Each run starts fresh. Multiple agents run in sequence.</p>
+        <p>Live agents use your CLI accounts in {workspace.cwd}. Follow-ups include branch history, even when switching providers. Remove the parent chip to start fresh. All branches edit this checkout directly. Multiple agents run in sequence.</p>
         <p><b>Double-click</b> a node to zoom in or read it. Press 0 to see the whole canvas.</p>
         <p><b>Shift + drag</b> on the background to select an area. Shift-click to add or remove a node. A solid line shows continuation. Dashed lines show context.</p>
         <p>Drag any selected node to move the group. Press / to start a prompt.</p>
@@ -707,7 +713,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         {modal.view.map(c => c.run ? byId.get(c.id)! : c).map(c => <section key={c.id} data-card={c.id}>
           <div className="row meta"><Header card={c}/></div>
           <Content card={c} fileIndex={modal.fileIndex} trace={i => files(c,i)}/>
-          {c.kind === 'prompt' && <h2>Agent context · {contextIds(c).length}</h2>}
+          {c.kind === 'prompt' && <h2>Direct inputs · {contextIds(c).length}</h2>}
           {(c.kind === 'prompt' ? contextIds(c) : c.refs)?.map(id => c.excerpt?.node === id ?
             <div className="excerptPreview" key={id}><ExcerptChip part={c.excerpt}/><small>{c.excerpt.revision}</small>
               <pre className="source">{c.excerpt.text}</pre></div> :

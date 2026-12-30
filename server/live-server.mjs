@@ -13,7 +13,7 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     previous = result.catch(() => {})
     return result
   }
-  async function run({agent,prompt,requested},entry) {
+  async function run({agent,prompt,requested,history,resume},entry) {
     const { signal } = entry.abort
     try { await agents.subscription(agent,undefined,signal) }
     catch (e) { return entry.stopped ? {stopped:true} : {error:e.message} }
@@ -23,7 +23,7 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     try { start = await snapshot(cwd) }
     catch (e) { warnings.push('Cannot record the starting checkout. ' + e.message) }
     signal.throwIfAborted()
-    try { reply = await agents.runAgent({agent,prompt,cwd,signal,catalog,requested}) }
+    try { reply = await agents.runAgent({agent,prompt,history,resume,cwd,signal,catalog,requested}) }
     catch (e) { error = e.message }
     const stopped = entry.stopped && !reply
     if (start && (!signal.aborted || stopped) && !entry.disconnected) {

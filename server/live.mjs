@@ -6,15 +6,15 @@ import { log } from 'node:console'
 import { fileURLToPath, URL } from 'node:url'
 import { build } from 'vite'
 import { modelCatalog, wireAgentShutdown } from './agents.mjs'
+import { liveOptions } from './live-options.mjs'
 import { createLiveHandler } from './live-server.mjs'
 
 const fail = message => { process.stderr.write(message + '\n'); process.exit(1) }
 
 wireAgentShutdown()
-const raw = process.env.MAIAR_PORT || '4173'
-const port = Number(raw)
-if (!/^\d+$/.test(raw) || port < 1 || port > 65535) fail('MAIAR_PORT must be a port number from 1 to 65535.')
-const project = process.argv[2] ?? '.'
+let options
+try { options = liveOptions(process.argv.slice(2),process.env.MAIAR_PORT) } catch (e) { fail(e.message) }
+const { port, project } = options
 let cwd
 try { cwd = realpathSync(project) } catch { fail('Project folder not found: ' + project) }
 if (!statSync(cwd).isDirectory()) fail('Project path is not a folder: ' + project)
@@ -32,7 +32,7 @@ const assets = new Map(bundle.output.map(file => ['/' + file.fileName, file.type
 assets.set('/maiar.svg', readFileSync(new URL('../public/maiar.svg', import.meta.url)))
 const server = createServer(createLiveHandler({cwd,port,assets,catalog}))
 server.on('error', e => {
-  if (e.code === 'EADDRINUSE') fail(`Port ${port} is already in use. Stop the other Maiar or set MAIAR_PORT to another port.`)
+  if (e.code === 'EADDRINUSE') fail(`Port ${port} is already in use. Choose another port with --port or MAIAR_PORT.`)
   fail(e.message)
 })
 server.listen(port,'127.0.0.1',() => log('Maiar · direct edits · ' + cwd + '\nhttp://127.0.0.1:' + port))

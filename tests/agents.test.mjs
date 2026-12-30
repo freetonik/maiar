@@ -33,7 +33,15 @@ if (process.argv[2] === 'auth') { console.log('{"loggedIn":true,"authMethod":"cl
 let prompt = ''
 process.stdin.on('data', chunk => prompt += chunk)
 process.stdin.on('end', () => {
-  if (prompt === 'fail') { console.error('Please sign in'); process.exitCode = 1 }
+  const resume = process.argv.includes('--resume') || process.argv.includes('resume')
+  if (resume && prompt === 'missing') {
+    console.error(process.argv[2] === 'exec' ? 'no rollout found for thread' : 'No conversation found with session ID')
+    process.exitCode = 1
+  } else if (resume && prompt === 'started') {
+    console.log(JSON.stringify({type:process.argv[2] === 'exec' ? 'turn.started' : 'assistant'}))
+    console.error('no rollout found for thread')
+    process.exitCode = 1
+  } else if (prompt === 'fail') { console.error('Please sign in'); process.exitCode = 1 }
   else if (prompt === 'wait') setTimeout(()=>{},10000)
   else {
     const result = JSON.stringify({args:process.argv.slice(2),prompt,cwd:process.cwd(),
@@ -41,10 +49,11 @@ process.stdin.on('end', () => {
     if (process.argv[2] === 'exec') {
       console.error('model:       test-codex')
       console.error('x'.repeat(2500))
-      console.log(result)
+      console.log(JSON.stringify({type:'thread.started',thread_id:'11111111-1111-4111-8111-111111111111'}))
+      console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:result}}))
     } else {
       console.log(JSON.stringify({type:'assistant',message:{model:'claude-resolved'}}))
-      console.log(JSON.stringify({type:'result',result}))
+      console.log(JSON.stringify({type:'result',session_id:'11111111-1111-4111-8111-111111111111',result}))
     }
   }
 })`,{mode:0o700})
@@ -58,7 +67,22 @@ process.stdin.on('end', () => {
   const run = (agent,text=prompt,signal) => runAgent({agent,prompt:text,cwd,signal,env})
   await assert.rejects(run('other'),/Unknown agent/)
   for (const name of ['Claude','Codex']) {
-    const {answer,actualModel} = await run(name)
+    const {answer,actualModel,cliSession} = await run(name)
+    assert.equal(cliSession,'11111111-1111-4111-8111-111111111111')
+    const resume = cliSession
+    const follow = (text,id = resume) => runAgent({agent:name,prompt:text,cwd,env,resume:id,history:'Prior answer'})
+    const continued = await follow('next')
+    assert.equal(continued.cliSession,cliSession)
+    const next = JSON.parse(continued.answer)
+    assert.ok(!next.args.includes('--fork-session') && !next.args.includes('fork'))
+    assert.equal(next.prompt,'next')
+    assert.ok(next.args.includes(resume))
+    assert.ok(next.args.includes(name === 'Claude' ? '--resume' : 'resume'))
+    const replay = JSON.parse((await follow('missing')).answer)
+    assert.match(replay.prompt,/Prior answer[\s\S]*missing$/)
+    assert.ok(!replay.args.includes(resume))
+    await assert.rejects(follow('started'),/no rollout/)
+    await assert.rejects(follow('next','--help'),/Invalid session/)
     const data = JSON.parse(answer)
     assert.equal(actualModel,name === 'Claude' ? 'claude-resolved' : 'test-codex')
     assert.ok(!data.args.includes('--model'))

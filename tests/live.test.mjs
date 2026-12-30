@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { size, turn } from '../src/graph.ts'
-import { livePrompt, continuation, projectPaths } from '../src/live.ts'
+import { agentInput, conversation, livePrompt, continuation, projectPaths } from '../src/live.ts'
 
 const inputs = new Map([
   ['a', { id:'a', title:'Proposal', text:'Full response', agent:'Codex' }],
@@ -77,4 +77,62 @@ test('live settings follow each result and remain on the sent prompt for retries
   assert.deepEqual(continuation(cards,claude),{ draft:['Claude'], settings:{ Claude:settings.Claude } })
   assert.deepEqual(continuation(cards,prompt),{ draft:['Codex','Claude'], settings })
   assert.deepEqual(continuation(cards).draft,['Codex'])
+})
+
+test('resumes the selected reply only for the matching agent and replays its branch for others', () => {
+  const nodes = new Map([...inputs,
+    ['root',{id:'root',text:'Original goal',parents:[]}],
+    ['first',{id:'first',parents:['root'],text:'Initial plan',agent:'Claude'}],
+    ['follow',{id:'follow',parents:['first'],text:'Implement it'}],
+    ['a',{...inputs.get('a'),parents:['follow'],run:'Complete',cliSession:'native'}],
+    ['other',{id:'other',parents:['follow'],text:'Sibling'}],
+    ['later',{id:'later',kind:'prompt',draft:['Codex'],parents:['a'],text:'Unsent draft'}],
+  ])
+  const request = conversation(draft,nodes)
+  assert.equal(request.history,'You\nOriginal goal\n\nClaude\nInitial plan\n\nYou\nImplement it\n\nCodex\nFull response')
+  assert.match(request.prompt,/Check retries/)
+  assert.doesNotMatch(request.prompt,/Full response/)
+  assert.equal(agentInput(request,'Codex').resume,'native')
+  for (const agent of ['Local','Claude']) {
+    assert.equal(agentInput(request,agent).resume,undefined)
+    assert.equal(agentInput(request,agent).history,request.history)
+  }
+  const [prompt] = turn([],{...draft,id:'p',draft:['Codex']},draft.text,draft.refs,['Codex'])
+  nodes.set(prompt.id,prompt)
+  const retry = conversation(prompt,nodes)
+  assert.equal(agentInput(retry,'Codex').resume,undefined)
+  assert.equal(retry.history,request.history)
+  nodes.set('result',{id:'result',parents:[prompt.id],text:'Later answer',run:'Complete',agent:'Codex',cliSession:'native'})
+  const branch = conversation({...draft,text:'Try another approach'},nodes)
+  assert.equal(agentInput(branch,'Codex').resume,undefined)
+  assert.equal(branch.history,request.history)
+  const tip = conversation({parents:['result'],text:'Continue'},nodes)
+  assert.equal(agentInput(tip,'Codex').resume,'native')
+  assert.match(tip.history,/Later answer$/)
+})
+
+test('detaching, quoting and selecting a diff limit context on this and subsequent turns', () => {
+  const excerpt = {node:'a',path:'x',label:'L1',revision:'r',text:'selected line'}
+  for (const boundary of [{omitParent:true},{excerpt}]) {
+    const prompt = {...draft,id:'p',...boundary}
+    const request = conversation(prompt,inputs)
+    assert.equal(request.history,undefined)
+    assert.doesNotMatch(request.prompt,/Full response/)
+    if (boundary.excerpt) assert.match(request.prompt,/selected line/)
+    const nodes = new Map([...inputs,['p',prompt],['r',{id:'r',parents:['p'],text:'Answer',agent:'Claude'}]])
+    const next = conversation({parents:['r'],text:'Next'},nodes)
+    assert.equal(next.history,'You\nWhich version?\n\nClaude\nAnswer')
+  }
+})
+
+test('long histories preserve the goal and latest reply within the transport budget', () => {
+  const nodes = new Map([
+    ['goal',{id:'goal',parents:[],text:'Preserve the goal'}],
+    ['a',{id:'a',parents:['goal'],agent:'Codex',text:'\n'.repeat(100000) + 'Latest reply'}],
+  ])
+  const request = conversation({...draft,refs:[],text:'x'.repeat(220000)},nodes)
+  assert.ok(JSON.stringify(request).length < 256000)
+  assert.match(request.history,/Preserve the goal/)
+  assert.match(request.history,/condensed/)
+  assert.match(request.history,/Latest reply$/)
 })

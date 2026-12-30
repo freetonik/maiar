@@ -60,7 +60,7 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
       }}/>
     <div className="contextRow row">
-      <button data-connect title="Choose agent context" onClick={context}>Context · {ids.length}<Plus size={14}/></button>
+      <button data-connect title="Choose agent context" onClick={context}>{card.parents.length && !card.omitParent && !card.excerpt ? 'Thread + context' : 'Context'} · {ids.length}<Plus size={14}/></button>
       <div className="chips row">
         {ids.map(id => card.excerpt?.node === id ? <ExcerptChip key={id} part={card.excerpt} remove={() => toggle(id)}/> :
           <FileChip key={id} card={byId.get(id)!} open={() => preview(byId.get(id)!)} remove={() => toggle(id)}/>)}
@@ -118,7 +118,7 @@ export function ContextPicker({ draft, cards, toggle, close }: {
   options.sort((a,b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id)))
   return <div className="contextPicker">
     <h2>Agent context</h2>
-    <p>{draft.draft!.join(' + ')} · Each provider receives the prompt, checked nodes and attached text. Agents can edit project files.</p>
+    <p>{draft.draft!.join(' + ')} · Each provider receives checked inputs. A continuation includes earlier branch history. Uncheck the parent to start fresh.</p>
     <input autoFocus aria-label="Find context" placeholder="Find a node or file" value={query} onChange={e => search(e.target.value)}/>
     <div className="choices">
       {options.map(c => <label key={c.id} className="row">

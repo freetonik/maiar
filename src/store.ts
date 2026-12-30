@@ -40,6 +40,24 @@ function complete(transaction: IDBTransaction) {
   })
 }
 
+// A CLI can append a turn even if the tab closes before the graph is saved.
+// Reserve the next head atomically across tabs, independently of canvas saves.
+// Keep the reservation after errors or deletion, since neither rewinds the CLI.
+export async function claimSession(session: string, parent: string, next: string) {
+  const transaction = (await db).transaction('projects', 'readwrite')
+  const store = transaction.objectStore('projects')
+  const id = [key, 'session', session]
+  const head = store.get(id)
+  let claimed = false
+  head.onsuccess = () => {
+    if (head.result !== undefined && head.result !== parent) return
+    store.put(next, id)
+    claimed = true
+  }
+  await complete(transaction)
+  return claimed
+}
+
 export async function writeTexts(texts: Map<string, string>) {
   const transaction = (await db).transaction('texts', 'readwrite')
   for (const [id, text] of texts) transaction.objectStore('texts').put(text, [key, id])
