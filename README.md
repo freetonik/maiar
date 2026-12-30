@@ -63,6 +63,14 @@ Use the port and authentication settings shown by your server. Restart Maiar and
 
 Write a prompt, choose one or more agents, and press Enter or the send button. The agents edit the project folder you opened. Runs in the same project happen one after another. Stop ends a run, leaves its edits on disk and shows them in the result’s Diff. Closing the tab also stops runs, but their diff is not saved. Binary files and files over 1 MiB are listed in Diff without their contents. Drag a draft’s blue connector to another node to add it as context.
 
+### Explore code and review changes
+
+- Click a filename in **Files** or a path in a reply to open it. The viewer supports Git-listed text files up to 1 MiB. Select text or click the first line number and Shift-click the last. **Ask about lines** opens an Explore draft containing the selected code. **Pin snippet** saves a snapshot on the canvas.
+- Choose **Explore** for read-only investigation. Codex and Local use the read-only sandbox. Claude gets only Read, Glob and Grep. **Edit** allows checkout changes and remains the default for new blank prompts. Changing modes starts a new CLI session with the branch text.
+- Click the Git branch and changed-file count to view the combined changes from HEAD, including staged, unstaged and untracked files. The indicator refreshes every five seconds while the tab is visible.
+- Click the bell to opt into desktop notifications. Leave Maiar open while agents work. Running nodes show elapsed time starting when they leave the queue.
+- Use **Note** for standalone Markdown. A node’s menu lets you rename it, edit a note or copy a sent prompt into a new editable branch. **Arrange** lays out selected nodes in a grid and moves fully selected groups together.
+
 ### Continue a conversation
 
 Reply to an agent node to continue from that point. A same-agent follow-up at the tip of a thread resumes the existing CLI session, including its tool history. This also works for Local runs through Codex. Branching from an earlier reply or retrying a prompt starts a new session with the branch text up to that point. All branches still see the same working directory and edits.

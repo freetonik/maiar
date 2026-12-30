@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
+import { lazy, memo, useEffect, Suspense, useState, type ReactNode } from 'react'
 import { Cpu, MessageSquare, ChevronLeft, ChevronRight, Expand, FileText, GitBranch, Layers, Link2, MoreHorizontal, Paperclip, Pencil, Plus, UserRound, X } from 'lucide-react'
 import { siClaude, siOpenai } from 'simple-icons'
 import { contextIds, size, type detailLevel, type Card, type Asset, type Point } from './graph.ts'
@@ -15,8 +15,17 @@ export function Mark({ agent }: { agent: NonNullable<Card['agent']> }) {
   </svg>
 }
 
-function RunTag({ status }: { status?: string }) {
-  return status && <span className="runTag" data-status={status}>{status === 'Complete' ? 'Live' : status}</span>
+function RunTag({card}: {card: Card}) {
+  const [now,tick] = useState(Date.now)
+  useEffect(() => {
+    if (card.run !== 'Running') return
+    const timer = setInterval(() => tick(Date.now()),1000)
+    return () => clearInterval(timer)
+  },[card.run])
+  const elapsed = Math.max(0,Math.floor((now-(card.startedAt ?? now))/1000))
+  const status = card.run
+  return status && <span className="runTag" data-status={status}>{status === 'Complete' ? 'Live' : status}
+    {status === 'Running' && ' '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0')}</span>
 }
 
 function ModelLine({ card }: { card: Card }) {
@@ -32,9 +41,10 @@ function ModelLine({ card }: { card: Card }) {
 export function Header({ card }: { card: Card }) {
   return <>{card.agent ? <Mark agent={card.agent}/> : card.kind === 'prompt' ?
     <span className="person"><UserRound size={15}/></span> : <Layers size={19}/>}
-    <strong>{card.agent ?? (card.kind === 'prompt' ? 'You' : card.paths ? 'Project files' : 'Local files')}</strong>
+    <strong>{card.agent ?? (card.kind === 'prompt' ? 'You' : card.paths ? 'Project files' : card.files ? 'Local files' : card.snippet ? 'Snippet' : 'Note')}</strong>
     {card.draft ? <span className="draftTag"><Pencil size={12}/> Draft</span> : <time>{card.time}</time>}
-    <RunTag status={card.run}/>
+    {card.explore && !card.draft && <small>Explore</small>}
+    <RunTag card={card}/>
   </>
 }
 
@@ -56,7 +66,7 @@ export function Content({ card, fileIndex, expand, trace }: { card: Card; fileIn
   const patch = card.changes?.length ? card.changes.reduce((counts,f) => ({
     files: counts.files+1, added: counts.added+f.added, removed: counts.removed+f.removed,
   }), {files:0,added:0,removed:0}) : undefined
-  if (card.agent || (!expand && kind === 'prompt')) return <>
+  if (kind === 'note' || (!expand && kind === 'prompt')) return <>
     {card.run && <ModelLine card={card}/>}
     {!expand ? <Suspense fallback={<p aria-busy>Loading message…</p>}>
       <Transcript card={card} diff={!!patch} fileIndex={fileIndex} trace={trace}/>
@@ -66,6 +76,7 @@ export function Content({ card, fileIndex, expand, trace }: { card: Card; fileIn
       <span className="plus">+{patch.added}</span><span className="minus">−{patch.removed}</span></button>}
   </>
   if (card.paths) return <div className="fileGroup">
+    {card.customTitle && <strong>{title}</strong>}
     {(expand ? card.paths.slice(0,3) : card.paths).map(path => <code key={path} title={path}>{path}</code>)}
     {expand && card.paths.length > 3 && <button onClick={() => expand()}>+{card.paths.length-3} more</button>}
     {!expand && <p>{text}</p>}
@@ -79,6 +90,7 @@ export function Content({ card, fileIndex, expand, trace }: { card: Card; fileIn
       <><p>{text}</p><Files files={files!}/></>}
   </>
   return <>
+    {card.customTitle && <strong>{title}</strong>}
     <Preview text={text}/>
     {expand && card.excerpt ? <ExcerptChip part={card.excerpt}/> : expand && card.refs?.length ? <button className="attachment" onClick={() => expand()}>
       <Paperclip size={15}/>{contextIds(card).length} in context</button> : null}
@@ -107,7 +119,7 @@ export const Tile = memo(function Tile({ card, selected, order, dim, included, t
     {order > 0 && <span className={'selectionOrder' + (order === 1 ? ' first' : '')}>{order}</span>}
     {level === 'miniature' ? icon : compact ? <>
       <div className="row">{icon}
-        <RunTag status={card.run}/>
+        <RunTag card={card}/>
         {card.draft ? <button className="end" onClick={() => inspect(card)}>Edit draft</button> :
           <button className="end" title="Node actions" onClick={e => menu(card, { x:e.clientX, y:e.clientY })}><MoreHorizontal/></button>}
       </div>

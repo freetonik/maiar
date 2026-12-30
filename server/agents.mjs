@@ -36,9 +36,9 @@ export function wireAgentShutdown() {
 process.once('exit',() => { for (const run of active) run.kill() })
 
 const commands = {
-  Codex: ['codex', 'exec', '--json', '--ignore-user-config', '--sandbox', 'workspace-write', '--color', 'never'],
-  Claude: ['claude', '--print', '--restricted', '--strict-mcp-config',
-    '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write', '--verbose', '--output-format', 'stream-json'],
+  Codex: explore => ['codex', 'exec', '--json', '--ignore-user-config', '--sandbox', explore ? 'read-only' : 'workspace-write', '--color', 'never'],
+  Claude: explore => ['claude', '--print', '--restricted', '--strict-mcp-config',
+    '--permission-mode', explore ? 'dontAsk' : 'acceptEdits', '--permission-prompts', 'none', '--tools', explore ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write', '--verbose', '--output-format', 'stream-json'],
 }
 
 export async function modelCatalog() {
@@ -114,14 +114,15 @@ export async function runAgent(options) {
   return execute({...options, resume:undefined, prompt:input})
 }
 
-async function execute({agent,prompt,resume,cwd,signal,env = process.env,catalog,requested = {}}) {
+async function execute({agent,prompt,explore,resume,cwd,signal,env = process.env,catalog,requested = {}}) {
   if (signal?.aborted) throw new Error('Stopped')
   if (shuttingDown) throw new Error('Stopped')
   if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
   const local = agent === 'Local' ? localProvider(env) : undefined
   if (agent === 'Local' && !local) throw new Error('Configure the Local agent before sending.')
   const codex = agent !== 'Claude'
-  const [bin,...args] = commands[codex ? 'Codex' : 'Claude']
+  const [bin,...args] = commands[codex ? 'Codex' : 'Claude'](explore)
+  if (codex && explore) args.push('-c','approval_policy="never"')
   if (local) args.push(...localArgs(local))
   const {model = local?.model,effort} = requested
   const options = catalog?.[agent] ?? []

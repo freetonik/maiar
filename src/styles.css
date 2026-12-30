@@ -608,3 +608,44 @@ article .fileGroup code { white-space: nowrap; overflow: hidden; text-overflow: 
   .projectTree { top: 60px; right: 10px }
   .options:has(.trigger) button { padding: 5px }
 }
+
+.workspace span { max-width: 32vw; overflow: hidden; text-overflow: ellipsis }
+.workspace b { font-size: 12px; font-weight: 500; background: #edf2fb; color: #35598e; padding: 3px 6px; border-radius: 6px }
+.options button[aria-pressed=true] { color: var(--blue); background: #eaf2ff }
+.modeSwitch { gap: 1px; border-radius: 8px; padding: 2px; background: #79500d10 }
+.composer .modeSwitch button { margin: 0; padding: 4px 8px; font-size: 12px; color: #79500d }
+.composer .modeSwitch button[aria-pressed=true] { background: white; box-shadow: var(--shadow) }
+.composer .modeSwitch button:first-child[aria-pressed=true] { color: #096851; background: #e0f6ee }
+.noteEditor { display: block; width: 100%; min-height: 32vh; resize: vertical; padding: 12px; margin-bottom: 14px; border: 1px solid var(--edge); border-radius: 9px; font: 14px/1.6 ui-monospace, monospace }
+.treeRows .fileOpen { min-width: 0; padding: 0; font-size: 13px; font-weight: 400; gap: 6px; color: inherit }
+.treeRows .fileOpen:hover, .sourceLink:hover { color: #184799; text-decoration: underline }
+.sourceLink { color: #245cbb; display: inline; padding: 0; white-space: normal; font: inherit; text-align: left; overflow-wrap: anywhere }
+.sourceViewer { width: min(1060px, calc(94vw - 54px)) }
+.sourceViewer h2 { overflow-wrap: anywhere; padding-right: 36px; letter-spacing: -.5px }
+.sourceScroll { user-select: text; overflow: auto; max-height: 64dvh; font: 13px/21px ui-monospace, monospace; background: #f7f8fb; border: 1px solid var(--edge); border-radius: 10px; white-space: pre; tab-size: 4; padding-block: 10px }
+.sourceScroll > div { min-width: max-content; min-height: 21px; padding-inline: 14px }
+.sourceScroll > div[data-line] { padding-left: 0 }
+.sourceScroll button { user-select: none; position: sticky; left: 0; display: inline-block; font: inherit; width: 6ch; margin-right: 14px; padding: 0 8px 0 0; text-align: right; background: #eef0f5; color: #737d90; border-radius: 0 }
+.sourceScroll .picked { background: #ddeaff }
+.sourceScroll .picked button, .sourceScroll button:hover { color: white; background: #3878f3 }
+.sourceScroll .addition { background: #def6e8 }
+.sourceScroll .deletion { background: #ffe4e6 }
+.sourceScroll .patchFile { background: #e5e9f1; font-weight: 600 }
+.sourceActions { flex-wrap: wrap; margin-top: 16px }
+.sourceActions button:disabled { opacity: .48 }
+@media (max-width: 960px) {
+  .planning { max-width: 96vw; flex-wrap: wrap; justify-content: center }
+  .planning kbd, .options span { display: none }
+}
+@media (max-width: 520px) {
+  .options button { padding: 4px }
+  .project .trigger span { max-width: 15vw }
+  .project .brand { display: none }
+  .sourceActions small { width: 100% }
+}
+
+.full article.note:has(.meta small) .meta { gap: 5px; font-size: 13px }
+.full article.note:has(.meta small) .meta time { display: none }
+.full article.prompt:not(.draft) > strong, .fileGroup > strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.full article.prompt:not(.draft) > strong + .preview { margin-top: 4px; max-height: 3lh }
+@container (max-width: 370px) { .composer .meta .draftTag { display: none } }

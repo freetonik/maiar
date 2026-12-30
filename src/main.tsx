@@ -5,7 +5,7 @@ import '@fontsource-variable/inter/index.css'
 import './styles.css'
 import { addContext, alternatives, busy, contextIds, detailLevel, discardDraft, fit, moveCards, now, overview, place, quotedText, related, removeCards, sessionEntry, size, turn, uid, visible, zoomAt,
   type Card, type Group, type Session, type Point, type Project, type Camera } from './graph.ts'
-import { dropNodes, groupLayout, remainingGroups, toggleMembers } from './groups.ts'
+import { arrange, dropNodes, groupLayout, remainingGroups, toggleMembers } from './groups.ts'
 import { GroupForm, NodeGroup } from './group-ui.tsx'
 import { FilePicker, FileBar, FilePins } from './history-ui.tsx'
 import { ProjectFiles } from './project-files.tsx'
@@ -19,12 +19,15 @@ import { claimSession, load, save, read, workspace, writeTexts } from './store.t
 import { convertChanges } from './change-texts.ts'
 import type { LegacyDiff } from './file-history.ts'
 import { agentInput, continuation, conversation, projectPaths } from './live.ts'
+import { OpenFile } from './markdown.tsx'
+import { Alerts, GitStatus, notify } from './workspace-tools.tsx'
 import { QuoteAction } from './quote.tsx'
 
 type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | { card: Card; at: Point } | null
-type Modal = 'help' | 'search' | 'context' | 'discard' | { delete: string[] } | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { session: string } | null
+type Modal = {note: Card | null} | {rename: Card} | 'help' | 'search' | 'context' | 'discard' | { delete: string[] } | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { session: string } | null
   | { group: Group | null } | { files: History[] } | { file: History; pair: [string, string]; highlight?: Excerpt }
 type View = { cam: Camera; selected: string; focus: boolean }
+const SourceView = lazy(() => import('./source-view.tsx'))
 const CompareView = lazy(() => import('./compare-view.tsx'))
 
 function frame(cards: Card[]) {
@@ -111,7 +114,13 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   const [focus, setFocus] = useState(false)
   const [trail, setTrail] = useState<{ file: History; cam: Camera; selection: string[] }>()
   const [menu, setMenu] = useState<Menu>(null)
+  const [source, setSource] = useState<{path?:string;line?:number}>()
+  const openSource = useCallback((path:string,line?:number) => {
+    setMenu(null)
+    setSource({path,line})
+  },[])
   const [modal, setModal] = useState<Modal>(null)
+  const [notificationTarget, setNotificationTarget] = useState<string>()
   const [query, search] = useState('')
   const [error, fail] = useState(storageFailed ? 'Browser storage failed. Changes may be lost on reload.' : '')
   const [dropping, dragOver] = useState(false)
@@ -207,6 +216,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     setTrail(undefined)
     reveal(card)
   }
+  useEffect(() => {
+    if (!notificationTarget) return
+    const card = byId.get(notificationTarget)
+    if (card) { setSource(undefined); locate(card) }
+    setNotificationTarget(undefined)
+  },[notificationTarget])
   function newSession(name: string, entry?: string) {
     const next = { id: uid(), name, root: entry }
     setProject(p => ({ ...p, sessions: [...p.sessions, next] }))
@@ -220,7 +235,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const draft: Card = {
       id: uid(), kind: 'prompt', title: quote?.trim().slice(0,40) || 'Untitled prompt', time: now(),
       text: quote ? quotedText(quote) : '', omitParent: !!quote,
-      ...continuation(cards, parent, availableAgents),
+      ...continuation(cards, parent, availableAgents), explore:parent?.explore,
       parents: parent && !parent.draft ? [parent.id] : [], refs: refs.filter(id => id !== parent?.id), session: session.id, x: 0, y: 0, excerpt,
     }
     const { w, h } = size(draft)
@@ -245,6 +260,33 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       if (field) field.scrollTop = field.scrollHeight
     })
     return draft
+  }
+  function revise(prompt: Card) {
+    const draft = place(cards,{...prompt,...continuation(cards,prompt,availableAgents),id:uid(),time:now(),
+      session:session.id,y:prompt.y+size(prompt).h+60})
+    setProject(p => ({...p,cards:[...p.cards,draft]}))
+    show(draft)
+  }
+  function addNote(title:string,text:string,snippet?:Card['snippet']) {
+    const note = place(cards,{id:uid(),kind:'note',parents:[],title,text,snippet,time:now(),session:session.id,
+      x:(innerWidth/2-cam.x)/cam.zoom-167,y:(innerHeight/2-cam.y)/cam.zoom-108})
+    setProject(p => ({...p,cards:[...p.cards,note]}))
+    setTrail(undefined)
+    show(note)
+  }
+  function chooseLines(range: NonNullable<Card['snippet']>,code:string,ask:boolean) {
+    setSource(undefined)
+    const title = range.path + ':' + range.start + (range.end === range.start ? '' : '–'+range.end)
+    const fence = '`'.repeat(Math.max(3,...Array.from(code.matchAll(/`+/g),m => m[0].length+1)))
+    const text = title+'\n'+fence+'\n'+code+'\n'+fence
+    if (!ask) return addNote(title,text,range)
+    const draft = branch(undefined,[])
+    update(draft.id,{text:text+'\n\n',title,explore:true})
+    requestAnimationFrame(() => {
+      const field = document.getElementById('draft-'+draft.id) as HTMLTextAreaElement | null
+      field?.setSelectionRange(field.value.length,field.value.length)
+      if (field) field.scrollTop = field.scrollHeight
+    })
   }
   function newPrompt() {
     branch(editing ? byId.get(editing.parents[0]) : current ?? promptRoot, selection.slice(1))
@@ -292,6 +334,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   async function run(card: Card, request: ReturnType<typeof conversation>) {
     const controller = new AbortController()
     runs.current.set(card.id, controller)
+    const alert = (failed:boolean) => notify(card.agent!,failed,() => setNotificationTarget(card.id))
     try {
       const input = agentInput(request,card.agent)
       if (input.resume && request.parentId) {
@@ -300,10 +343,10 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       }
       const response = await fetch('/agent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agent: card.agent, ...input, project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
+        body: JSON.stringify({ agent: card.agent, explore:card.explore, ...input, project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
-      update(card.id, { run: 'Running', text: stopping.current.has(card.id) ? 'Stopping…' : 'Working in the checkout…' })
+      update(card.id, { run: 'Running', startedAt:Date.now(), text: stopping.current.has(card.id) ? 'Stopping…' : 'Working in the checkout…' })
       const { answer, error, warning, files, actualModel, cliSession, stopped } = await response.json()
       let changes
       try {
@@ -322,7 +365,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.' }); return }
       update(card.id, { run: stopped ? 'Stopped' : error ? 'Failed' : 'Complete', text: [stopped ? 'Stopped by you.' : error || answer,warning].filter(Boolean).join('\n\n'),
         changes, actualModel, cliSession, time: now() })
+      if (!stopped) alert(!!error)
     } catch (e) {
+      if (!controller.signal.aborted) alert(true)
       update(card.id, controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
         { run: 'Failed', text: String(e) })
     } finally {
@@ -487,7 +532,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   function zoom(amount: number) { setCam(zoomAt(cam, amount, { x: innerWidth/2, y: innerHeight/2 - 40 })) }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (modal) return
+      if (modal || source) return
       if (connection) {
         if (e.key === 'Escape') cancelLink()
         return
@@ -542,7 +587,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   const doomed = deleteTargets.length ? related(cards,deleteTargets) : new Set<string>()
   const downstream = doomed.size - deleteTargets.length
   const peers = action && alternatives(cards, action)
-  return <DiffContext.Provider value={diffActions}><main className={trail ? 'tracing' : ''} onPointerDown={e => { if (!(e.target as Element).closest('.popup,.trigger')) setMenu(null) }}
+  return <OpenFile.Provider value={openSource}><DiffContext.Provider value={diffActions}><main className={trail ? 'tracing' : ''} onPointerDown={e => { if (!(e.target as Element).closest('.popup,.trigger')) setMenu(null) }}
     onDragOver={e => { e.preventDefault(); dragOver(e.dataTransfer.types.includes('Files')) }} onDragLeave={e => { if (!e.relatedTarget) dragOver(false) }}
     onDrop={e => {
       e.preventDefault()
@@ -588,6 +633,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <button onClick={() => setModal({ session: '' })}><Plus/>New blank session</button>
       </div>}
     </div>
+    <GitStatus open={() => setSource({})}/>
     {miniature && !root && <div className="overviewCount">
       {path ? path.size + ' of ' + cards.length + ' nodes in focus' : cards.length + ' nodes · ' +
         sessionCount + (sessionCount === 1 ? ' session' : ' sessions')}
@@ -602,9 +648,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       <button title="File history" className={trail ? 'active' : ''} onClick={() => files()}><FileCode2/><span>History</span></button><i/>
       <button title="Search canvas (⌘ K)" onClick={() => { search(''); setModal('search') }}><Search/></button><i/>
       <button title="Focus on path (F)" disabled={!shown.length || !!trail} className={focus ? 'active' : ''} onClick={toggleFocus}><Focus/><span>{focus ? 'Exit focus' : 'Focus'}</span></button>
-      <i/><button title="Canvas guide (?)" onClick={() => setModal('help')}><CircleHelp/></button>
+      <Alerts fail={fail}/><i/><button title="Canvas guide (?)" onClick={() => setModal('help')}><CircleHelp/></button>
     </div>
-    {menu === 'tree' && <ProjectFiles attached={editing ? projectPaths(editing,byId) : []} editing={!!editing}
+    {menu === 'tree' && <ProjectFiles open={openSource} attached={editing ? projectPaths(editing,byId) : []} editing={!!editing}
       attach={paths => attachProject(paths,current ?? promptRoot)} close={() => setMenu(null)}/>}
     <div className="zoom panel row">
       <button title="Zoom out" onClick={() => zoom(.84)}><Minus/></button>
@@ -620,12 +666,18 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         onClick={() => { select(''); setSelecting(!selecting && !multi) }}>
         {multi || selecting ? <><X size={15}/>{selection.length} selected</> : <SquareDashedMousePointer size={18}/>}
       </button>
+      {multi && <button title="Arrange selected nodes in a grid" onClick={() => {
+        const arranged = arrange(cards,selection,frames)
+        setProject(p => ({...p,cards:arranged}))
+        setCam(frame(arranged.filter(c => selection.includes(c.id))))
+      }}>Arrange</button>}
       {multi && <button className="groupSelection" disabled={!canGroup}
         title={canGroup ? 'Group selected nodes (⌘ G)' : 'Ungroup existing members before creating another group'}
         onClick={() => setModal({group:null})}>
         <Layers size={16}/>Group</button>}
       {multi && <button title="Delete selected nodes" aria-label="Delete selected nodes" onClick={() => confirmDeletion(selection)}>
         <Trash2 size={16}/></button>}
+      <button title="New Markdown note" onClick={() => setModal({note:null})}><Pencil size={16}/>Note</button>
       <button className="create" title="New prompt (/)" onClick={newPrompt}><Plus size={18}/>New prompt<kbd>/</kbd></button>
       {(multi || selecting || editing || current?.refs?.length || diffContext) ? <div className="edgeKey row">
         <span/> {multi || selecting ? '1 · Continue' : 'Continuation'} <span/> Context
@@ -639,6 +691,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     </div>}
     {menu && typeof menu === 'object' && action && <div className="popup actions" style={{ left: Math.min(menu.at.x,innerWidth-250), top: Math.max(12, Math.min(menu.at.y,innerHeight-335)) }}>
       <button onClick={() => open(action)}><Expand/>Open node</button>
+      <button onClick={() => { setMenu(null); setModal({rename:action}) }}><Pencil/>Rename node</button>
+      {action.kind === 'note' && !action.agent && !action.snippet && <button onClick={() => { setMenu(null); setModal({note:action}) }}><Pencil/>Edit note</button>}
+      {action.kind === 'prompt' && <button onClick={() => revise(action)}><Pencil/>Edit as new branch</button>}
       <button onClick={() => branch(action)}><GitBranch/>Branch from here</button>
       <button onClick={() => { select(action.id); setFocus(true); setMenu(null) }}><Focus/>Focus path</button>
       {action.agent && action.run && !busy(action) &&
@@ -677,7 +732,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         </div></div>
       : modal === 'help' ? <div className="guide">
         <h2>Working in Maiar</h2>
-        <p>Live agents use your CLI accounts in {workspace.cwd}. Follow-ups include branch history, even when switching providers. Remove the parent chip to start fresh. All branches edit this checkout directly. Multiple agents run in sequence.</p>
+        <p>Live agents use your CLI accounts in {workspace.cwd}. Follow-ups include branch history, even when switching providers. Remove the parent chip to start fresh. All branches share the checkout. Choose Explore for read-only access or Edit to allow changes. Multiple agents run in sequence.</p>
         <p><b>Double-click</b> a node to zoom in or read it. Press 0 to see the whole canvas.</p>
         <p><b>Shift + drag</b> on the background to select an area. Shift-click to add or remove a node. A solid line shows continuation. Dashed lines show context.</p>
         <p>Drag any selected node to move the group. Press / to start a prompt.</p>
@@ -687,6 +742,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <p><b>Diff</b> opens the changes for that node. Use the file picker or arrows to browse the patch.</p>
         <p>Diff shows Git text files up to 1 MiB. It includes other edits made during the run. Stopping a run leaves its edits on disk.</p>
         <p>Select text in a diff or Shift-click line numbers. Choose <b>Prompt from selection</b>. Click the file and line numbers on the prompt to reopen the selection.</p>
+        <p>Click a file path in a reply or the Files tree to open it. Select code or Shift-click line numbers, then ask a question or pin a snapshot. Click the branch indicator to inspect all changes.</p>
+        <p>Use Note for Markdown. Use a node’s menu to rename it, edit a note or revise a prompt as a new branch. Select several nodes and choose Arrange to lay them out in a grid.</p>
         <p><b>Files</b> opens the checkout tree. Drag a file onto a node or select several to attach as one group. The agent receives only the paths and can read the files in the checkout.</p>
         <p><b>History</b> highlights all nodes that changed a file. Click a numbered pin to visit a change. Shift-click another to compare. Press Esc to return.</p>
         <p><b>Drag the blue link</b> from a draft to any other node to add context. Hold at the edge to pan. Press Esc to cancel. Click Context to search or review inputs.</p>
@@ -709,6 +766,24 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
           setProject(p => ({...p,groups:p.groups?.filter(g => g.id !== modal.group?.id)}))
           setModal(null)
         }}/>
+      : 'rename' in modal || 'note' in modal ? <form onSubmit={e => {
+        e.preventDefault()
+        const data = new FormData(e.currentTarget)
+        const title = String(data.get('title')).trim()
+        if (!title) return
+        if ('rename' in modal) update(modal.rename.id,{title,customTitle:true})
+        else {
+          const text = String(data.get('text'))
+          if (modal.note) update(modal.note.id,{text,title})
+          else addNote(title,text)
+        }
+        setModal(null)
+      }}>
+        <h2>{'rename' in modal ? 'Rename node' : 'Markdown note'}</h2>
+        <input autoFocus required aria-label="Title" name="title" placeholder="Title" defaultValue={'rename' in modal ? modal.rename.title : modal.note?.title}/>
+        {'note' in modal && <textarea className="noteEditor" name="text" aria-label="Markdown" placeholder="Write Markdown…" defaultValue={modal.note?.text}/>}
+        <button className="primary">Save</button>
+      </form>
       : 'files' in modal ? <FilePicker files={modal.files} pick={follow}/>
       : 'file' in modal ? <Suspense fallback={<p>Loading versions…</p>}><CompareView file={modal.file} pair={modal.pair}/></Suspense>
       : 'session' in modal ? <form onSubmit={e => {
@@ -735,10 +810,13 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         </section>)}
       </div>}
     </ModalWindow>}
+    {source && <ModalWindow cam={cam} close={() => setSource(undefined)}>
+      <Suspense fallback={<p>Loading…</p>}><SourceView {...source} choose={chooseLines}/></Suspense>
+    </ModalWindow>}
     <QuoteAction quote={(id,text) => branch(byId.get(id), [], undefined, text)}/>
     {dropping && <div className="drop">Drop on the canvas to save locally, or on a card to attach.</div>}
     {error && <button className="error" onClick={() => fail('')}>{error}<X/></button>}
-  </main></DiffContext.Provider>
+  </main></DiffContext.Provider></OpenFile.Provider>
 }
 
 const app = createRoot(document.getElementById('root')!)

@@ -28,8 +28,8 @@ function Directory({ name, expanded, children }: { name:string; expanded:boolean
   </details>
 }
 
-export function ProjectFiles({ attached, editing, attach, close }: {
-  attached: string[]; editing: boolean; attach: (paths:string[]) => void; close: () => void
+export function ProjectFiles({ attached, editing, attach, open, close }: {
+  open: (path:string) => void; attached: string[]; editing: boolean; attach: (paths:string[]) => void; close: () => void
 }) {
   const [paths, setPaths] = useState<string[]>()
   const [error, fail] = useState('')
@@ -45,7 +45,7 @@ export function ProjectFiles({ attached, editing, attach, close }: {
         onDragStart={e => e.dataTransfer.setData('application/x-maiar-file',path)}>
         <input type="checkbox" checked={attached.includes(path) || picked.includes(path)} disabled={attached.includes(path)}
           onChange={e => pick(e.target.checked ? [...picked,path] : picked.filter(p => p !== path))}/>
-        <FileCode2 size={15}/><span>{path.split('/').at(-1)}</span>
+        <button type="button" className="fileOpen" onClick={e => { e.preventDefault(); open(path) }}><FileCode2 size={15}/><span>{path.split("/").at(-1)}</span></button>
       </label>)}
     </>
   }

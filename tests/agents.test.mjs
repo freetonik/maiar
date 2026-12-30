@@ -83,6 +83,15 @@ process.stdin.on('end', () => {
     assert.ok(!replay.args.includes(resume))
     await assert.rejects(follow('started'),/no rollout/)
     await assert.rejects(follow('next','--help'),/Invalid session/)
+    const explore = await runAgent({agent:name,prompt,cwd,env,explore:true})
+    const flags = JSON.parse(explore.answer).args
+    if (name === 'Claude') {
+      assert.equal(flags[flags.indexOf('--tools')+1],'Read,Glob,Grep')
+      assert.ok(flags.includes('dontAsk'))
+    } else {
+      assert.equal(flags[flags.indexOf('--sandbox')+1],'read-only')
+      assert.ok(flags.includes('approval_policy="never"'))
+    }
     const data = JSON.parse(answer)
     assert.equal(actualModel,name === 'Claude' ? 'claude-resolved' : 'test-codex')
     assert.ok(!data.args.includes('--model'))

@@ -87,7 +87,7 @@ export function conversation(draft: Card, byId: Map<string, Card>) {
   const branched = Array.from(byId.values()).some(c => c.kind === 'prompt' && !c.draft &&
     !c.omitParent && !c.excerpt && c.parents[0] === parent.id)
   return {prompt, history, agent:parent.agent, parentId:parent.id,
-    cliSession:branched ? undefined : parent.cliSession}
+    cliSession:branched || !!parent.explore !== !!draft.explore ? undefined : parent.cliSession}
 }
 
 export function agentInput(request: ReturnType<typeof conversation>, agent: Card['agent']) {

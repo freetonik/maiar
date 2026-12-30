@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { lstat, readlink } from 'node:fs/promises'
-import { createReadStream } from 'node:fs'
+import { lstat, readlink, realpath, open } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { join } from 'node:path'
@@ -89,4 +89,43 @@ export async function changes(cwd, start) {
       added:hunks.match(/^\+/gm)?.length ?? 0, removed:hunks.match(/^-/gm)?.length ?? 0})
   }
   return files
+}
+
+export async function readProjectFile(cwd,path) {
+  if (typeof path !== 'string' || !(await projectFiles(cwd)).includes(path)) throw new Error('File is outside the project file list.')
+  const file = join(cwd,path)
+  if (await realpath(file) !== file) throw new Error('Cannot open symbolic links.')
+  const handle = await open(file,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size > maxFile) throw new Error('Choose a text file up to 1 MiB.')
+    const bytes = await handle.readFile()
+    if (bytes.includes(0)) throw new Error('Cannot display binary files.')
+    return bytes.toString()
+  } finally { await handle.close() }
+}
+
+export async function gitStatus(cwd) {
+  const output = await git(cwd,'status','--porcelain=v1','--no-renames','--untracked-files=all','-z','--','.')
+  const branch = await git(cwd,'symbolic-ref','--short','-q','HEAD').catch(() => git(cwd,'rev-parse','--short','HEAD'))
+  return {branch:branch.toString().trim(),dirty:output.toString().split('\0').length-1}
+}
+
+export async function workingDiff(cwd) {
+  const head = await git(cwd,'rev-parse','--verify','--quiet','HEAD').catch(e => {
+    if (e.code !== 1) throw e
+    return git(cwd,'hash-object','-t','tree','/dev/null')
+  })
+  const flags = ['diff','--no-ext-diff','--no-textconv','--no-color','--relative']
+  const tracked = await git(cwd,...flags,head.toString().trim(),'--','.')
+  const paths = (await git(cwd,'ls-files','--others','--exclude-standard','-z','--','.')).toString().split('\0').filter(Boolean)
+  const patches = [tracked.toString()]
+  for (const path of paths) {
+    const patch = await git(cwd,...flags,'--no-index','--','/dev/null',path).catch(e => {
+      if (e.code === 1) return e.stdout
+      throw e
+    })
+    patches.push(patch.toString())
+  }
+  return patches.join('')
 }

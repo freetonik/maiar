@@ -51,7 +51,11 @@ export function Editor({ card, byId, picking, activate, update, toggle, preview,
     if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.target as Element).closest('textarea,button,input,select')) activate()
   }}>
     <div className="meta row"><Header card={card}/>
-      <span className="runTag" title={'Agent edits ' + workspace.cwd}>Edits current checkout</span>
+      <div className="modeSwitch row" aria-label="Agent permissions">
+        {[true,false].map(explore => <button key={String(explore)} aria-pressed={!!card.explore === explore}
+          title={explore ? 'Read-only investigation' : 'Allow changes to the checkout'}
+          onClick={() => update({explore})}>{explore ? 'Explore' : 'Edit'}</button>)}
+      </div>
       <button className="end" title="Discard draft" onClick={discard}><Trash2/></button>
     </div>
     <textarea id={'draft-' + card.id} aria-label="Prompt" placeholder="Describe a change, review or test…" value={card.text}

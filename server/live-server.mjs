@@ -1,9 +1,9 @@
 import { extname } from 'node:path'
 import { allowed, runAgent, subscription } from './agents.mjs'
-import { snapshot, changes, projectFiles } from './checkout.mjs'
+import { snapshot, changes, projectFiles, readProjectFile, gitStatus, workingDiff } from './checkout.mjs'
 
 const types = { '.js':'text/javascript', '.css':'text/css', '.html':'text/html', '.woff2':'font/woff2', '.svg':'image/svg+xml' }
-const endpoints = new Set(['/agent','/files','/stop'])
+const endpoints = new Set(['/agent','/files','/stop','/source','/status','/diff'])
 
 export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscription,runAgent} }) {
   let previous = Promise.resolve()
@@ -13,7 +13,7 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     previous = result.catch(() => {})
     return result
   }
-  async function run({agent,prompt,requested,history,resume},entry) {
+  async function run({agent,prompt,explore,requested,history,resume},entry) {
     const { signal } = entry.abort
     try { await agents.subscription(agent,undefined,signal) }
     catch (e) { return entry.stopped ? {stopped:true} : {error:e.message} }
@@ -23,7 +23,7 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     try { start = await snapshot(cwd) }
     catch (e) { warnings.push('Cannot record the starting checkout. ' + e.message) }
     signal.throwIfAborted()
-    try { reply = await agents.runAgent({agent,prompt,history,resume,cwd,signal,catalog,requested}) }
+    try { reply = await agents.runAgent({agent,prompt,explore,history,resume,cwd,signal,catalog,requested}) }
     catch (e) { error = e.message }
     const stopped = entry.stopped && !reply
     if (start && (!signal.aborted || stopped) && !entry.disconnected) {
@@ -63,6 +63,9 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
       const request = JSON.parse(body)
       const { project,node,prompt } = request
       if (project !== cwd) return res.writeHead(409).end('The project changed. Reload before sending.')
+      if (path === '/source') return json(await readProjectFile(cwd,request.path))
+      if (path === '/status') return json(await gitStatus(cwd))
+      if (path === '/diff') return json(await workingDiff(cwd))
       if (path === '/files') return json(await projectFiles(cwd))
       if (node !== undefined && (typeof node !== 'string' || !node || node.length > 128)) {
         return res.writeHead(400).end('Invalid canvas node ID.')

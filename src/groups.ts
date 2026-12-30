@@ -106,3 +106,31 @@ export function dropNodes(project: Project, moving: Set<string>, frames: GroupFr
   })
   return {...project,cards,groups}
 }
+
+// Treat complete groups as rigid blocks so arranging preserves their layout.
+export function arrange(cards: Card[], selection: string[], frames: GroupFrame[]) {
+  const ids = new Set(selection)
+  const blocks = []
+  for (const f of frames) {
+    if (!f.members.every(c => ids.has(c.id))) continue
+    blocks.push({members:f.members,rect:f.rect})
+    for (const c of f.members) ids.delete(c.id)
+  }
+  for (const c of cards) if (ids.has(c.id)) blocks.push({members:[c],rect:{x:c.x,y:c.y,...size(c)}})
+  if (blocks.length < 2) return cards
+  const columns = Math.ceil(Math.sqrt(blocks.length))
+  const left = Math.min(...blocks.map(b => b.rect.x))
+  let y = Math.min(...blocks.map(b => b.rect.y))
+  const positions = new Map<string,Point>()
+  blocks.sort((a,b) => selection.indexOf(a.members[0].id)-selection.indexOf(b.members[0].id))
+  for (let i=0;i<blocks.length;i+=columns) {
+    const row = blocks.slice(i,i+columns)
+    let x = left
+    for (const {members,rect} of row) {
+      for (const c of members) positions.set(c.id,{x:x+c.x-rect.x,y:y+c.y-rect.y})
+      x += rect.w + 80
+    }
+    y += Math.max(...row.map(b => b.rect.h)) + 96
+  }
+  return cards.map(c => positions.has(c.id) ? {...c,...positions.get(c.id)} : c)
+}

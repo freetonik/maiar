@@ -22,6 +22,10 @@ export type Card = Point & {
   requested?: ModelSettings
   actualModel?: string
   cliSession?: string
+  explore?: boolean
+  startedAt?: number
+  customTitle?: boolean
+  snippet?: {path:string; start:number; end:number}
   omitParent?: boolean
   files?: Asset[]
   paths?: string[]
@@ -180,11 +184,11 @@ export function turn(cards: Card[], position: Point | Card, text: string, refs: 
     time: now(), parents: draft?.parents ?? (parent ? [parent.id] : []),
     x: position.x, y: position.y, session: draft?.session, omitParent: draft?.omitParent,
     excerpt: draft?.omitParent ? undefined : draft?.excerpt,
-    settings: draft?.settings,
+    settings: draft?.settings, explore:draft?.explore,
   }
   const results: Card[] = models.map(agent => ({
     id: uid(), kind: 'note', parents: [prompt.id], agent, run: 'Queued', session: prompt.session,
-    requested: prompt.settings?.[agent] ?? {},
+    requested: prompt.settings?.[agent] ?? {}, explore:prompt.explore,
     x: prompt.x + size(prompt).w + 100, y: prompt.y, time: now(), title: text.split('\n')[0], text: 'Waiting for the checkout…',
   }))
   const height = results.reduce((sum,c) => sum + size(c).h + 54, -54)
