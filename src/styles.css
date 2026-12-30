@@ -218,6 +218,13 @@ article.selected .preview, article.selected .snippetView { user-select: text; cu
 .openDiff .diffLabel { overflow: hidden; text-overflow: ellipsis }
 .openDiff :is(.plus,.minus) { flex-shrink: 0; margin: 0 }
 .foot .openDiff:first-child { margin-left: 0 }
+.runStats { color: var(--text-3); font-size: 12px; letter-spacing: -.1px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.foot .runStats { margin-left: auto; padding-right: 2px; flex-shrink: 0 }
+.foot .runStats:first-child { margin-left: 0 }
+/* Leave room for Try again. */
+article:has(> .retry) .foot { padding-right: 104px }
+article:has(> .retry) .foot .openDiff + .runStats { flex-shrink: 1 }
+article:has(> .retry) .foot .openDiff { flex-shrink: 0; max-width: 60% }
 .plus { color: var(--green); margin-left: 4px }
 .minus { color: var(--red) }
 
@@ -232,6 +239,8 @@ article.prompt:not(:hover,.selected,.inThread,.inContext,.spot,.draft) { box-sha
 .runTag { font-size: 12px; font-weight: 550; color: var(--blue-text); background: var(--blue-soft); border-radius: 6px; padding: 2px 7px; white-space: nowrap; font-variant-numeric: tabular-nums }
 .runTag[data-status=Failed] { color: var(--red); background: var(--red-soft) }
 .runTag:is([data-status=Queued],[data-status=Stopped]) { color: var(--text-2); background: var(--surface-3) }
+/* Most runs start at once. Only mention a wait that lasts. */
+.runTag[data-status=Queued], .activity .waiting { animation: appear .2s .35s backwards }
 article.running::before {
   content: ''; position: absolute; inset: -2px; border-radius: 18px; padding: 2px; pointer-events: none; z-index: 1;
   background: linear-gradient(90deg, transparent, var(--blue), transparent) 0 0/200% 100%;
@@ -292,6 +301,7 @@ article.editing { box-shadow: 0 0 0 2px var(--blue), 0 0 0 7px var(--blue-ring) 
 /* Images and code */
 article.image { border-radius: 12px }
 article.image .face { padding: 0 }
+article.image .marks { position: absolute; inset: 0; background: none !important }
 article.image img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; background: var(--surface-2) }
 .miniature article.image, .compact article.image { border-radius: 14px }
 .caption { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 3px 4px 3px 10px; border-radius: 9px; background: color-mix(in srgb, var(--raised) 90%, transparent); font-size: 12px; opacity: 0; transition: opacity .14s; box-shadow: 0 1px 4px #0002 }
@@ -564,6 +574,14 @@ dialog.reader.prompt { background: color-mix(in srgb, var(--prompt) 55%, var(--s
 .sourceLink:hover { background: none; text-decoration: underline; text-underline-offset: 3px }
 .files { display: grid; justify-items: center; align-content: center; gap: 12px }
 .files img { max-width: 100%; max-height: 66dvh; width: auto; height: auto; border-radius: 10px }
+/* Draw on an image */
+.drawing { position: relative; display: grid; max-width: 100% }
+.drawing svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; border-radius: 10px }
+.drawTools { gap: 6px; flex-wrap: wrap; justify-content: center }
+.drawTools .messageMode button { gap: 5px }
+.ink { width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center }
+.ink::before { content: ''; width: 16px; height: 16px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 1px #0002 }
+.ink[aria-pressed=true]::before { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px currentColor }
 .files iframe { width: 100%; height: 100%; max-height: 66dvh; min-height: 50vh; border: none; border-radius: 10px; background: white }
 .files a { color: var(--blue-text); overflow-wrap: anywhere }
 .primary, .secondary { background: var(--blue); color: white; padding: 10px 14px; border-radius: 9px }
@@ -660,6 +678,8 @@ article.note p { -webkit-line-clamp: 3 }
 }
 .diffNav button { border: 1px solid var(--line) }
 .diffNav button:disabled { opacity: .35 }
+.sharedNote { display: flex; align-items: center; gap: 7px; margin: 8px 0 10px; font-size: 12px; color: var(--text-2) }
+.sharedNote svg { flex-shrink: 0 }
 .diffInfo { margin: 8px 0; color: var(--text-2); font-size: 12px }
 .diffInfo code { white-space: nowrap; font-size: 12px }
 .mobilePath { display: none }
@@ -866,6 +886,8 @@ article.note p { -webkit-line-clamp: 3 }
   .planning button { padding: 9px }
   .window { padding: 18px }
   .messageTitle { flex-wrap: wrap; gap: 8px }
+  .read .meta:has(> .runStats) { flex-wrap: wrap; height: auto }
+  .read .meta > .runStats { order: 1; flex-basis: 100%; white-space: normal }
   .messageMode { margin-left: 0 }
   .compare section { width: 80vw !important }
   .projectTree { top: 60px; right: 10px }

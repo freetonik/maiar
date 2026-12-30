@@ -16,8 +16,8 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 ## On the canvas
 
-- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. The node shows what the agent is doing while it runs.
-- Press `N` for a note. Paste or drop text, images and files anywhere.
+- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. The node shows what the agent is doing while it runs, then how long it took and the tokens it used.
+- Press `N` for a note. Paste or drop text, images and files anywhere. Open an image to draw on it and point something out to the agent.
 - Blue links carry the conversation. Violet links carry extra context. Drag the violet link on a draft to any node to attach it, and check the chips for what the agent will receive.
 - Open **Files** or click a path in a reply. Select lines to ask a question or pin a snippet.
 - Continue from a reply or branch from an earlier node. Shift-select nodes to move, group, or arrange them.
@@ -25,7 +25,7 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 `Ctrl/⌘ K` finds nodes, files and actions. `Ctrl/⌘ Z` undoes canvas edits, not file changes. Press `?` for everything else. Theme and scroll behavior are in settings.
 
-**All branches share one checkout.** Stopping a run leaves edits on disk. Use trusted projects and back up your work first.
+**All branches share one checkout.** Up to five agents can run at once in a tab, and it’s up to you to keep those that edit out of each other’s way. When runs overlap, a node’s changes can include another agent’s edits. Stopping a run leaves edits on disk. Use trusted projects and back up your work first.
 
 ## Configuration and storage
 

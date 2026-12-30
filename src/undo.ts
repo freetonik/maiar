@@ -1,7 +1,7 @@
 import { busy, connected, type Card, type Project } from './graph.ts'
 
 // Runs report into the graph at any time. Undo never rewinds what an agent did.
-const runtime = new Set(['id','run','startedAt','actualModel','cliSession','changes','time'])
+const runtime = new Set(['id','run','startedAt','took','usage','sessionUsage','actualModel','cliSession','changes','sharedChanges','time'])
 type Before<T> = { present: false } | { present: true; fields: Partial<T> } | { present: true; removed: T; after?: string }
 type Changes<T> = Map<string, Before<T>>
 export type Step = { label: string; cards: Changes<Card>; groups: Changes<NonNullable<Project['groups']>[number]>; sessions: Changes<Project['sessions'][number]> }

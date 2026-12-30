@@ -8,6 +8,7 @@ import process from 'node:process'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { promisify } from 'node:util'
 import { activityReader } from './agent-activity.mjs'
+import { usageReader } from './agent-usage.mjs'
 import { withImages } from './agent-images.mjs'
 import { antigravityArgs, antigravityModels } from './antigravity.mjs'
 import { piArgs, piModels } from './local-provider.mjs'
@@ -179,7 +180,10 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
   if (shuttingDown) throw new Error('Stopped')
   const codex = agent === 'Codex'
   const reportActivity = typeof onActivity === 'function' ? activityReader(agent,cwd,onActivity) : undefined
-  return new Promise((resolve,reject) => {
+  const usage = usageReader(agent)
+  return new Promise((resolve,fail) => {
+    // A failed run spent tokens too.
+    const reject = error => fail(Object.assign(error,{usage:usage.total()}))
     const child = spawn(bin,args,{cwd,env,detached:true})
     let output = '', diagnostic = '', actualModel, failure
     let cliSession, started = false
@@ -188,6 +192,7 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
       let event
       try { event = JSON.parse(line) } catch { failure = 'Invalid ' + agent + ' output.'; return }
       reportActivity?.(event)
+      usage.read(event)
       if (agent === 'Antigravity') {
         if (event?.event === 'init') actualModel = event.init?.model
         else if (event?.event === 'step_update') started = true
@@ -262,7 +267,7 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
       }
       else if (failure) reject(new Error(failure))
       else if (closeCode !== 0 || !output.trim()) reject(new Error(diagnostic.trim() || output.trim() || agent + ' returned no response.'))
-      else resolve({answer:output.trim(),actualModel,
+      else resolve({answer:output.trim(),actualModel,usage:usage.total(),
         cliSession:sessionId.test(cliSession) ? cliSession : undefined})
     }
     function stop() {

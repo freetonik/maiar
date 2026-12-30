@@ -11,7 +11,8 @@ const exec = promisify(execFile)
 const maxFile = 1024 * 1024
 const links = 'Symbolic link changed.', large = 'File exceeds the 1 MiB limit.', binaries = 'Binary file changed.'
 async function git(cwd,...args) {
-  return (await exec('git',args,{cwd,encoding:'buffer',maxBuffer:8 * maxFile})).stdout
+  // Agents run Git here too. Never take the index lock just to refresh it.
+  return (await exec('git',['-c','diff.autoRefreshIndex=false','--no-optional-locks',...args],{cwd,encoding:'buffer',maxBuffer:8 * maxFile})).stdout
 }
 
 async function current(cwd,path,retry = true) {

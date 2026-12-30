@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { createLiveHandler } from '../server/live-server.mjs'
+import { slots } from '../src/activity.ts'
 
 async function fixture(t,agents) {
   const cwd = await mkdtemp(join(tmpdir(),'maiar-stream-'))
@@ -69,33 +69,43 @@ test('streamed headers and activity arrive during the run, with one result at th
   assert.equal((await records.next()).done,true)
 })
 
-test('queued streams flush headers at start and retain stop and error behavior', {timeout:8000},async t => {
-  const settle = Promise.withResolvers(), started = Promise.withResolvers()
-  const calls = []
-  const post = await fixture(t,{runAgent:async ({prompt}) => {
-    calls.push(prompt)
-    if (prompt === 'first') { started.resolve(); await settle.promise; return {answer:'first'} }
+test('parallel streams start at once and keep stop and error behavior', {timeout:8000},async t => {
+  const settle = Promise.withResolvers()
+  const post = await fixture(t,{runAgent:async ({prompt,signal}) => {
+    if (prompt === 'first') { await settle.promise; return {answer:'first'} }
+    if (prompt === 'stop') await new Promise((resolve,reject) => signal.addEventListener('abort',() => reject(new Error('Stopped')),{once:true}))
     throw new Error('fixture error')
   }})
   t.after(() => settle.resolve())
-  const first = post({node:'first',prompt:'first',stream:true})
-  assert.equal((await first).status,200)
-  await started.promise
-  const queued = post({node:'queued',prompt:'queued',stream:true})
-  const next = post({node:'next',prompt:'next',stream:true})
-  assert.equal(await Promise.race([queued,next,sleep(50,'queued')]),'queued')
-  await post({node:'queued'},'/stop')
-  const stopped = await queued
-  assert.equal(stopped.headers.get('content-type'),'application/x-ndjson')
-  assert.equal(await stopped.text(),'{"result":{"stopped":true}}\n')
-  assert.deepEqual(calls,['first'])
+  const [first,stop,next] = await Promise.all(['first','stop','next'].map(prompt => post({node:prompt,prompt,stream:true})))
+  assert.equal(stop.headers.get('content-type'),'application/x-ndjson')
+  assert.deepEqual(await Array.fromAsync(lines(next)),[{result:{error:'fixture error',files:[]}}])
+  await post({node:'stop'},'/stop')
+  assert.equal((await Array.fromAsync(lines(stop))).at(-1).result.stopped,true)
   settle.resolve()
-  assert.deepEqual(await Array.fromAsync(lines(await first)),[{result:{answer:'first',files:[]}}])
-  assert.deepEqual(await Array.fromAsync(lines(await next)),[{result:{error:'fixture error',files:[]}}])
-  assert.deepEqual(calls,['first','next'])
+  assert.deepEqual(await Array.fromAsync(lines(first)),[{result:{answer:'first',files:[]}}])
   const invalid = await post({stream:true,prompt:' '})
   assert.equal(invalid.status,400)
   assert.equal(await invalid.text(),'Empty prompt')
+})
+
+test('a tab starts five runs and hands freed slots to the next in line', async () => {
+  const { take,release } = slots(2), signal = new AbortController().signal, order = []
+  await take(signal)
+  await take(signal)
+  const quit = new AbortController()
+  const gone = take(quit.signal), third = take(signal).then(() => order.push('third')), fourth = take(signal).then(() => order.push('fourth'))
+  quit.abort()
+  await assert.rejects(gone)
+  assert.deepEqual(order,[])
+  release()
+  await third
+  assert.deepEqual(order,['third'])
+  release()
+  await fourth
+  release()
+  release()
+  await take(signal)
 })
 
 test('stopping just as an agent finishes keeps its answer and its changes', {timeout:8000},async t => {

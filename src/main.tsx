@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, Columns2, Copy, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Image, Layers, LayoutGrid, Maximize, Minus, Monitor, Moon, Mouse, Paperclip, Pencil, Plus, Redo2, RotateCcw, Search, Settings2, SquareDashedMousePointer, StickyNote, Sun, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, Columns2, Copy, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Image, Layers, LayoutGrid, Maximize, Minus, Monitor, Moon, Mouse, Paperclip, Pencil, PenLine, Plus, Redo2, RotateCcw, Search, Settings2, SquareDashedMousePointer, StickyNote, Sun, Trash2, Undo2, X } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './styles.css'
 import { agentLabel, addContext, alternatives, bounds, busy, contextIds, detailLevel, discardDraft, fit, moveCards, neighbor, noteTitle, now, nudge, overview, picture, place, settle, quotedText, related, removeCards, sessionEntry, size, tints, turn, uid, visible, written, zoomAt,
@@ -13,7 +13,7 @@ import type { History } from './file-history.ts'
 import type { Excerpt } from './diff-context.ts'
 import { DiffContext, ExcerptChip } from './diff-lines.tsx'
 import { Editor, ContextPicker } from './drafts.tsx'
-import { Header, Tile, Content, FileChip, type TileApi } from './cards.tsx'
+import { Header, RunStats, Tile, Content, FileChip, type TileApi } from './cards.tsx'
 import { LinkPreview, Links, MapView, World, usePan } from './canvas.tsx'
 import { claimSession, load, projectFiles, save, read, workspace, writeTexts } from './store.ts'
 import { convertChanges } from './change-texts.ts'
@@ -26,9 +26,10 @@ import { createCamera, easeOut, reducedMotion, useCamera, type CameraStore } fro
 import { Dialog } from './dialog.tsx'
 import { Help } from './help.tsx'
 import { Palette, type Command } from './palette.tsx'
-import { readRun, report } from './activity.ts'
+import { readRun, report, runSlots } from './activity.ts'
 import { combine, record, revert, type Step } from './undo.ts'
 import { agentImages, measured } from './images.ts'
+import { replyUsage, type Usage } from './usage.ts'
 import { changeSettings, useSettings } from './settings.ts'
 
 type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | 'settings' | { card: Card; at: Point } | { canvas: Point } | null
@@ -36,7 +37,7 @@ type Modal = 'context' | 'help' | { view: Card[]; fileIndex?: number; highlight?
   | { group: Group | null } | { files: History[] } | { file: History; pair: [string, string]; highlight?: Excerpt } | null
 type View = { cam: Camera; selected: string; focus: boolean }
 type Toast = { text: string; failed?: boolean; action?: { label: string; run: () => void } }
-type RunResult = { answer?: string; error?: string; warning?: string; files?: LegacyDiff[]; actualModel?: string; cliSession?: string; stopped?: boolean }
+type RunResult = { answer?: string; error?: string; warning?: string; files?: LegacyDiff[]; actualModel?: string; cliSession?: string; stopped?: boolean; usage?: Usage; shared?: boolean }
 const sourceView = () => import('./source-view.tsx')
 const SourceView = lazy(sourceView)
 const compareView = () => import('./compare-view.tsx')
@@ -501,13 +502,13 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   async function stop(id: string) {
     const controller = runs.current.get(id)
     if (!controller || stopping.current.has(id)) return
-    // A queued run has no changes to wait for.
+    // A run that has not reached the server has no changes to wait for.
     if (byId.get(id)?.run === 'Queued') return controller.abort()
     stopping.current.add(id)
     report(id,{ kind:'tool', label:'Stopping…' })
     try {
       const response = await fetch('/stop', { method:'POST', headers:{ 'Content-Type':'application/json' },
-        // Queued runs can hold every browser connection. Fall back to closing this one.
+        // Runs in other tabs can hold every browser connection. Fall back to closing this one.
         body:JSON.stringify({ project:workspace.cwd, node:id }), signal:AbortSignal.timeout(3000) })
       if (!response.ok) throw new Error('Stop failed')
     } catch { controller.abort() }
@@ -521,7 +522,11 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       const seen = r && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight && detailLevel(camera.get().zoom) !== 'miniature'
       if (!seen) setToast({ text:agentLabel(card.agent!) + (failed ? ' failed' : ' finished') + ' · ' + card.title, action:{ label:'Show', run:() => setNotificationTarget(card.id) } })
     }
+    let started = 0, slot = false
+    const took = () => started ? { took:Date.now()-started } : {}
     try {
+      await runSlots.take(controller.signal)
+      slot = true
       const input = agentInput(request,card.agent)
       if (input.resume && request.parentId) {
         const claimed = await claimSession(input.resume,request.parentId,card.id).catch(() => false)
@@ -535,9 +540,11 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         body: JSON.stringify({ stream:true, agent: card.agent, explore:card.explore, ...input, ...(images.length && { images }), project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
-      update(card.id, { run: 'Running', startedAt:Date.now(), text: 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel, cliSession, stopped } = response.headers.get('content-type')?.includes('ndjson')
+      started = Date.now()
+      update(card.id, { run: 'Running', startedAt:started, text: 'Working in the checkout…' })
+      const { answer, error, warning, files, actualModel, cliSession, stopped, usage, shared } = response.headers.get('content-type')?.includes('ndjson')
         ? await readRun<RunResult>(response,a => { if (!stopping.current.has(card.id)) report(card.id,a) }) : await response.json() as RunResult
+      const spent = { ...took(), ...replyUsage(card.agent,usage,!!input.resume && cliSession === input.resume,request.sessionUsage) }
       let changes
       try {
         const converted = await convertChanges(files ?? [])
@@ -552,15 +559,16 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         })
         fail('Browser storage failed. Changes may be lost on reload.')
       }
-      if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.' }); return }
+      if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.', ...spent }); return }
       update(card.id, { run: stopped ? 'Stopped' : error ? 'Failed' : 'Complete', text: [stopped ? 'Stopped by you.' : error || answer,warning].filter(Boolean).join('\n\n'),
-        changes, actualModel, cliSession, time: now() })
+        changes, sharedChanges:shared, actualModel, cliSession, ...spent, time: now() })
       if (!stopped) alert(!!error)
     } catch (e) {
       if (!controller.signal.aborted) alert(true)
-      update(card.id, controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
-        { run: 'Failed', text: e instanceof Error ? e.message : String(e) })
+      update(card.id, { ...took(), ...(controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
+        { run: 'Failed', text: e instanceof Error ? e.message : String(e) }) })
     } finally {
+      if (slot) runSlots.release()
       runs.current.delete(card.id)
       stopping.current.delete(card.id)
       report(card.id)
@@ -736,6 +744,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     setMenu(null)
     setModal({ view: [card], fileIndex: step?.index ?? fileIndex })
   }, [trail, select])
+  // One visit to an image is one undo step on the canvas.
+  const marking = useRef<unknown>(undefined)
+  function mark(card: Card, marks?: string) {
+    update(card.id,{ files:[{ ...picture(card)!, marks }] },marking.current === modal ? undefined : 'Draw on image')
+    marking.current = modal
+  }
   function preview(card: Card) {
     if (!card.draft) open(card)
     else if (shown.includes(card)) show(card)
@@ -1051,7 +1065,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <button onClick={() => { setMenu(null); inspect(action) }}><Pencil/>Edit note</button>
         <div className="swatches">{[undefined,...tints].map(tint => <button key={tint ?? 'none'} data-tint={tint} aria-pressed={action.tint === tint} title={tint ? tint[0].toUpperCase()+tint.slice(1) : 'Plain'}
           onClick={() => { lastTint.current = tint; update(action.id,{ tint },'Color note'); setMenu(null) }}/>)}</div>
-      </> : <button onClick={() => open(action)}><Expand/>Open</button>}
+      </> : picture(action) ? <button onClick={() => open(action)}><PenLine/>Open and draw</button> : <button onClick={() => open(action)}><Expand/>Open</button>}
       {action.snippet && !action.snippet.diffLabel && <button onClick={() => openSource(action.snippet!.path,action.snippet!.start)}><FileCode2/>Open in file</button>}
       <button onClick={() => branch(action,[])}><GitBranch/>Continue from here</button>
       {action.kind === 'prompt' && <button onClick={() => revise(action)}><Pencil/>Edit as new branch</button>}
@@ -1117,12 +1131,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <div className="row"><button className="primary end">Create session</button></div>
       </form> : <div className={'read' + (modal.view.length > 1 ? ' compare' : '')}>
         {modal.view.map(c => byId.get(c.id) ?? c).map(c => <section key={c.id} data-card={c.id}>
-          <div className="row meta"><Header card={c}/>
+          <div className="row meta"><Header card={c}/><RunStats card={c} full/>
             {reading && (before || after) && <span className="readerNav row">
               <button title={before ? 'Previous: ' + before.title : 'Start of the conversation'} disabled={!before} onClick={() => read1(before)}><ArrowLeft size={16}/></button>
               <button title={after ? 'Next: ' + after.title : 'End of this branch'} disabled={!after} onClick={() => read1(after)}><ArrowRight size={16}/></button></span>}
           </div>
-          <Content card={c} fileIndex={modal.fileIndex} trace={i => files(c,i)}/>
+          <Content card={c} fileIndex={modal.fileIndex} trace={i => files(c,i)} mark={marks => mark(c,marks)}/>
           {!!contextIds(c).length && c.kind === 'prompt' && <div className="sources"><small>Sent with this prompt</small>
             {contextIds(c).filter(id => byId.has(id)).map(id => c.excerpt?.node === id ?
               <div className="excerptPreview" key={id}><ExcerptChip part={c.excerpt}/><pre className="source">{c.excerpt.text}</pre></div> :

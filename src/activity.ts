@@ -20,6 +20,32 @@ export function useActivity(id: string) {
   },() => feeds.get(id) ?? none)
 }
 
+// Browsers allow six connections to one server, and every run holds one. Keep one for everything else.
+export const maxRuns = 5
+export function slots(max: number) {
+  let used = 0
+  const waiting: (() => void)[] = []
+  return {
+    async take(signal: AbortSignal) {
+      signal.throwIfAborted()
+      if (used < max) { used++; return }
+      await new Promise<void>((resolve,reject) => {
+        const quit = () => { waiting.splice(waiting.indexOf(turn),1); reject(signal.reason) }
+        const turn = () => { signal.removeEventListener('abort',quit); resolve() }
+        waiting.push(turn)
+        signal.addEventListener('abort',quit,{ once:true })
+      })
+    },
+    // Hands the slot to the next in line.
+    release() {
+      const next = waiting.shift()
+      if (next) next()
+      else used--
+    },
+  }
+}
+export const runSlots = slots(maxRuns)
+
 // Newline-delimited JSON. A run ends with one result line.
 export async function readRun<T>(response: Response, activity: (a: Activity) => void): Promise<T> {
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()

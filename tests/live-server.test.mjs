@@ -2,11 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { createLiveHandler } from '../server/live-server.mjs'
 
 async function fixture(t, options = {}) {
@@ -78,36 +77,53 @@ test('agent diffs start from the dirty checkout and leave the index alone', asyn
   assert.equal(execFileSync('git',['diff','--cached','--name-only'],{cwd,encoding:'utf8'}),'')
 })
 
-test('a run stopped mid-way holds the queue until its agent settles, then the next run starts', async t => {
-  const started = Promise.withResolvers()
-  const settle = Promise.withResolvers()
-  const events = []
-  const { start } = await fixture(t,{agents:{runAgent:async ({cwd,signal,prompt}) => {
-    if (prompt === 'next') {
-      events.push('next')
-      return {answer:'Next'}
-    }
-    await writeFile(join(cwd,'working.txt'),'partly edited\n')
-    started.resolve()
-    await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}))
-    await settle.promise
-    events.push('settled')
-    throw new Error('Stopped')
+test('agents run at the same time and say when their changes may be mixed', async t => {
+  const both = Promise.withResolvers(), calls = []
+  const { start,post,cwd } = await fixture(t,{agents:{runAgent:async ({prompt}) => {
+    calls.push(prompt)
+    if (calls.length === 3) both.resolve()
+    if (prompt !== 'look') await writeFile(join(cwd,prompt+'.txt'),prompt)
+    if (calls.length <= 3) await both.promise
+    return {answer:prompt}
   }}})
-  const stopped = start('/agent',{agent:'Claude',prompt:'Update the file'})
-  await started.promise
-  stopped.res.destroyed = true
-  stopped.res.emit('close')
-  const next = start('/agent',{agent:'Codex',prompt:'next'})
-  await sleep(100)
-  assert.deepEqual(events,[])
-  assert.equal(next.res.status,undefined)
-  settle.resolve()
-  await stopped.done
-  const res = await next.done
-  assert.equal(res.status,200)
-  assert.equal(JSON.parse(res.body).answer,'Next')
-  assert.deepEqual(events,['settled','next'])
+  const runs = ['one','two','look'].map(prompt => start('/agent',{agent:'Codex',prompt,node:prompt,explore:prompt === 'look'}).done)
+  const [one,two,look] = (await Promise.all(runs)).map(res => JSON.parse(res.body))
+  assert.deepEqual([one.answer,two.answer,look.answer],['one','two','look'])
+  assert.ok(one.shared && two.shared)
+  assert.deepEqual([look.shared,look.files],[undefined,[]])
+  const alone = await post('/agent',{agent:'Codex',prompt:'later'})
+  assert.equal(alone.shared,undefined)
+  assert.deepEqual(alone.files.map(f => f.path),['later.txt'])
+})
+
+test('an Explore run alongside an edit does not blur whose changes they are', async t => {
+  const looking = Promise.withResolvers(), edited = Promise.withResolvers()
+  const { start,post } = await fixture(t,{agents:{runAgent:async ({cwd,explore}) => {
+    if (explore) { looking.resolve(); await edited.promise; return {answer:'Looked'} }
+    await writeFile(join(cwd,'working.txt'),'edited\n')
+    return {answer:'Edited'}
+  }}})
+  const look = start('/agent',{agent:'Codex',prompt:'look',explore:true}).done
+  await looking.promise
+  const edit = await post('/agent',{agent:'Codex',prompt:'edit'})
+  edited.resolve()
+  assert.equal(edit.shared,undefined)
+  assert.equal(edit.files.length,1)
+  assert.deepEqual(JSON.parse((await look).body).files,[])
+})
+
+test('reading the checkout never touches the Git index', async t => {
+  const { cwd,state,post } = await fixture(t)
+  const git = (...args) => execFileSync('git',['-c','user.name=Test','-c','user.email=test@local',...args],{cwd})
+  git('add','.')
+  git('commit','--no-gpg-sign','-qm','Initial')
+  const later = new Date(Date.now()+5000)
+  await utimes(state,later,later)
+  const before = await readFile(join(cwd,'.git/index'))
+  await post('/diff')
+  await post('/status')
+  await post('/agent',{agent:'Codex',prompt:'look',explore:true})
+  assert.ok(before.equals(await readFile(join(cwd,'.git/index'))))
 })
 
 test('failed agent still returns file diffs along with its error', async t => {
@@ -131,38 +147,24 @@ test('a run still answers with a warning when its starting checkout cannot be re
   assert.equal(result.files,undefined)
 })
 
-test('stop returns partial changes, cancels queued work, and leaves the queue waiting', async t => {
-  const started = Promise.withResolvers(), aborted = Promise.withResolvers(), settle = Promise.withResolvers()
-  const calls = []
+test('stop returns partial changes and leaves other agents running', async t => {
+  const started = Promise.withResolvers(), other = Promise.withResolvers()
   const { start,post } = await fixture(t,{agents:{runAgent:async ({cwd,signal,prompt}) => {
-    calls.push(prompt)
-    if (prompt === 'first') {
-      await writeFile(join(cwd,'working.txt'),'partial\n')
-      started.resolve()
-      await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}))
-      aborted.resolve()
-      await settle.promise
-      throw new Error('aborted')
-    }
-    return {answer:'done'}
+    if (prompt === 'other') { await other.promise; assert.equal(signal.aborted,false); return {answer:'done'} }
+    await writeFile(join(cwd,'working.txt'),'partial\n')
+    started.resolve()
+    await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}))
+    throw new Error('aborted')
   }}})
   const first = start('/agent',{prompt:'first',node:'first'})
+  const second = start('/agent',{prompt:'other',node:'other'})
   await started.promise
-  const queued = start('/agent',{prompt:'queued',node:'queued'})
-  await sleep(10)
-  await post('/stop',{node:'queued'})
-  assert.deepEqual(JSON.parse((await queued.done).body),{stopped:true})
   await post('/stop',{node:'first'})
-  await aborted.promise
-  const next = start('/agent',{prompt:'next',node:'next'})
-  await sleep(10)
-  assert.deepEqual(calls,['first'])
-  settle.resolve()
   const result = JSON.parse((await first.done).body)
   assert.equal(result.stopped,true)
   assert.equal(result.error,undefined)
   assert.equal(result.files[0].after,'partial\n')
-  await next.done
-  assert.deepEqual(calls,['first','next'])
+  other.resolve()
+  assert.equal(JSON.parse((await second.done).body).answer,'done')
   assert.deepEqual(await post('/stop',{node:'first'}),{})
 })

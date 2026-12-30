@@ -1,3 +1,4 @@
+import type { Usage } from './usage.ts'
 import type { Excerpt } from './diff-context.ts'
 import type { LiveDiff } from './file-history.ts'
 
@@ -6,7 +7,7 @@ export type AgentName = 'Codex' | 'Claude' | 'Antigravity' | 'Local'
 export const agentLabel = (agent: string) => agent === 'Local' ? 'Pi' : agent
 export type Point = { x: number; y: number }
 export type Camera = Point & { zoom: number }
-export type Asset = { name: string; url: string; type: string; width?: number; height?: number }
+export type Asset = { name: string; url: string; type: string; width?: number; height?: number; marks?: string }
 export const tints = ['yellow','green','blue','violet','rose'] as const
 export type Tint = typeof tints[number]
 export type ModelSettings = { model?: string; effort?: string }
@@ -20,6 +21,7 @@ export type Card = Point & {
   agent?: AgentName
   run?: 'Queued' | 'Running' | 'Complete' | 'Failed' | 'Stopped'
   changes?: LiveDiff[]
+  sharedChanges?: boolean
   draft?: AgentName[]
   width?: number
   height?: number
@@ -30,6 +32,9 @@ export type Card = Point & {
   cliSession?: string
   explore?: boolean
   startedAt?: number
+  took?: number
+  usage?: Usage
+  sessionUsage?: Usage
   customTitle?: boolean
   snippet?: {path:string; start:number; end:number; diffLabel?:string}
   omitParent?: boolean

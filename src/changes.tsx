@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, History } from 'lucide-react'
+import { ChevronLeft, ChevronRight, History, Users } from 'lucide-react'
 import { diffRows } from './diff-context.ts'
 import { DiffLines } from './diff-lines.tsx'
 import type { Card } from './graph.ts'
@@ -34,6 +34,7 @@ export default function Changes({ card, index, select, trace }: {
       </span>}
       <code className="end">{revision}</code>
     </div>
+    {card.sharedChanges && <p className="sharedNote"><Users size={14}/>Another agent was editing at the same time. Some of these changes may be its work.</p>}
     {'omitted' in file && typeof file.omitted === 'string' && <p>{file.omitted}</p>}
     {!file.omitted && <DiffLines key={file.path} rows={diffRows(file.hunks)} source={{ node: id, index, path: file.path, revision }}/>}
   </div>

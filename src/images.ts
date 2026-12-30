@@ -9,13 +9,18 @@ function decode(url: string) {
   })
 }
 
-function draw(image: HTMLImageElement, width: number, height: number, limit: number, type: string) {
+function draw(image: HTMLImageElement, width: number, height: number, limit: number, type: string, marks?: HTMLImageElement) {
   const scale = Math.min(1,limit/Math.max(width,height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1,Math.round(width*scale))
   canvas.height = Math.max(1,Math.round(height*scale))
-  canvas.getContext('2d')!.drawImage(image,0,0,canvas.width,canvas.height)
+  for (const layer of marks ? [image,marks] : [image]) canvas.getContext('2d')!.drawImage(layer,0,0,canvas.width,canvas.height)
   return { url:canvas.toDataURL(type,.92), width:canvas.width, height:canvas.height }
+}
+
+// What was drawn on an image, as a transparent picture of the same size.
+export function marksUrl({ marks, width, height }: Asset) {
+  return marks && 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${marks}</svg>`)
 }
 
 // Store the proportions so an image has its final size on the first frame.
@@ -35,13 +40,13 @@ export async function agentImages(files: Asset[] = []) {
   const limit = Math.min(4e6,18e6/files.length)
   return Promise.all(files.map(async file => {
     let { url, type } = file
-    const bytes = url.length*.75
-    if (!accepted.test(type) || bytes > limit || Math.max(file.width ?? 0,file.height ?? 0) > 2000) {
-      const image = await decode(url)
+    const bytes = url.length*.75, drawn = marksUrl(file)
+    if (drawn || !accepted.test(type) || bytes > limit || Math.max(file.width ?? 0,file.height ?? 0) > 2000) {
+      const [image,marks] = await Promise.all([decode(url),drawn ? decode(drawn) : undefined])
       const size = [image.naturalWidth || 1280,image.naturalHeight || 960,2000] as const
       type = bytes > limit ? 'image/jpeg' : 'image/png'
-      url = draw(image,...size,type).url
-      if (url.length*.75 > limit && type === 'image/png') url = draw(image,...size,type = 'image/jpeg').url
+      url = draw(image,...size,type,marks).url
+      if (url.length*.75 > limit && type === 'image/png') url = draw(image,...size,type = 'image/jpeg',marks).url
     }
     return { name:file.name, type, data:url.slice(url.indexOf(',')+1) }
   }))

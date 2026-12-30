@@ -1,11 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Brain, ChevronLeft, ChevronRight, Expand, FileCode2, FileText, GitBranch, Image, Layers, Link2, MoreHorizontal, Paperclip, Pencil, Plus, Quote, RotateCcw, Square, StickyNote, Wrench, X } from 'lucide-react'
+import { Brain, ChevronLeft, ChevronRight, Expand, FileCode2, FileText, GitBranch, Image, Layers, Link2, MoreHorizontal, Paperclip, Pencil, PenLine, Plus, Quote, RotateCcw, Square, StickyNote, Wrench, X } from 'lucide-react'
 import { siClaude, siGooglegemini, siOpenai } from 'simple-icons'
 import { agentLabel, busy, contextIds, noteTitle, picture, resizable, resized, size, written, type Card, type Asset, type Point } from './graph.ts'
 import { ExcerptChip } from './diff-lines.tsx'
 import { Preview, Formatted } from './markdown.tsx'
-import { useActivity } from './activity.ts'
+import { maxRuns, useActivity } from './activity.ts'
+import { duration, tokens } from './usage.ts'
 import { Snippet } from './code.tsx'
+import { Drawing } from './draw.tsx'
+import { marksUrl } from './images.ts'
 import Transcript from './transcript.tsx'
 
 export function Mark({ agent }: { agent: NonNullable<Card['agent']> }) {
@@ -63,11 +66,22 @@ export function Header({ card }: { card: Card }) {
   </>
 }
 
+// What a finished run cost. The reader adds the parts that explain a large number.
+export function RunStats({ card, full }: { card: Card; full?: boolean }) {
+  const { took, usage:u } = card
+  if (busy(card) || !(took || u)) return null
+  const exact = u && [[u.input,'new input'],[u.cached,'cached input'],[u.output,'output'],...u.thinking ? [[u.thinking,'of the output was thinking']] : []]
+    .map(([n,label]) => n.toLocaleString('en') + ' ' + label)
+  return <span className="runStats" title={[took && 'Took ' + duration(took),u && 'Tokens: ' + exact!.join(', ')].filter(Boolean).join('\n')}>
+    {[took && duration(took),u && tokens(u.input) + ' in',full && !!u?.cached && tokens(u.cached) + ' cached',u && tokens(u.output) + ' out',
+      full && !!u?.thinking && tokens(u.thinking) + ' thinking'].filter(Boolean).join(' · ')}</span>
+}
+
 function Activity({ card }: { card: Card }) {
   const feed = useActivity(card.id)
   const recent = feed.slice(-Math.max(3,Math.floor((size(card).h-116)/25)))
   return <div className="activity" aria-live="off">
-    {card.run === 'Queued' ? <p className="waiting">Waiting for the run before it to finish</p>
+    {card.run === 'Queued' ? <p className="waiting">{maxRuns} agents are already running. This one starts when one of them finishes.</p>
       : !recent.length ? <p className="waiting">Starting…</p>
       : recent.map((a,i) => <p key={feed.length-recent.length+i} data-kind={a.kind} className={i === recent.length-1 ? 'now' : ''}>
         {a.kind === 'tool' ? <Wrench/> : a.kind === 'thinking' ? <Brain/> : <Pencil/>}<span>{a.label}</span></p>)}
@@ -104,18 +118,20 @@ function DiffButton({ card, expand }: { card: Card; expand: (fileIndex?: number)
   if (!card.changes?.length) return null
   const added = card.changes.reduce((n,f) => n+f.added,0), removed = card.changes.reduce((n,f) => n+f.removed,0)
   const files = card.changes.length
-  return <button className="openDiff" title={'Review changes in ' + files + (files === 1 ? ' file' : ' files')} onClick={() => expand(0)}>
+  return <button className="openDiff" title={'Review changes in ' + files + (files === 1 ? ' file' : ' files') + (card.sharedChanges ? '\nSome may come from another agent that was running too' : '')} onClick={() => expand(0)}>
     <span className="diffLabel">{files === 1 ? card.changes[0].path.split('/').at(-1) : files + ' files'}</span>
     <span className="plus">+{added}</span><span className="minus">−{removed}</span></button>
 }
 
 // The body of a node in the reader.
-export function Content({ card, fileIndex, trace }: { card: Card; fileIndex?: number; trace?: (index: number) => void }) {
+export function Content({ card, fileIndex, trace, mark }: { card: Card; fileIndex?: number; trace?: (index: number) => void; mark: (marks?: string) => void }) {
+  const image = picture(card)
   if (busy(card)) return <div className="messageBody"><Activity card={card}/></div>
   if (card.paths) return <div className="fileGroup messageBody">
     <strong>{card.title}</strong>
     {card.paths.map(path => <Formatted key={path} text={'`' + path + '`'}/>)}<p>{card.text}</p>
   </div>
+  if (image) return <><h2>{card.title}</h2><div className="files"><Drawing key={card.id} file={image} save={mark}/></div></>
   if (card.kind === 'resource') return <><h2>{card.title}</h2><Files files={card.files!}/></>
   return <Transcript card={card} diff={!!card.changes?.length} fileIndex={fileIndex} trace={trace}/>
 }
@@ -141,10 +157,11 @@ function Face({ card, expand }: { card: Card; expand: (fileIndex?: number) => vo
   return <>
     {card.customTitle && <strong className="cardTitle">{title}</strong>}
     <Preview text={text} length={length}/>
-    {(card.excerpt || !!inputs || !!card.changes?.length) && <div className="foot row">
+    {(card.excerpt || !!inputs || !!card.changes?.length || !!card.took || !!card.usage) && <div className="foot row">
       {card.excerpt ? <ExcerptChip part={card.excerpt}/> : !!inputs && <button className="attachment" title="Show what this prompt included" onClick={() => expand()}>
         <Link2 size={14}/>{contextIds(card).length} in context</button>}
       <DiffButton card={card} expand={expand}/>
+      <RunStats card={card}/>
     </div>}
   </>
 }
@@ -215,7 +232,7 @@ export const Tile = memo(function Tile({ card, state, order, editing, api, child
   }
   const expand = (fileIndex?: number) => api.expand(card,fileIndex)
   const tools = <span className="tools end row">
-    {!note && <button title="Open" onClick={() => expand()}><Expand/></button>}
+    {!note && <button title={image ? 'Open and draw' : 'Open'} onClick={() => expand()}>{image ? <PenLine/> : <Expand/>}</button>}
     <button title="Actions" onClick={actions}><MoreHorizontal/></button>
   </span>
   return <article data-card={card.id} data-tint={card.tint} aria-label={label} style={{ translate:`${card.x}px ${card.y}px`, width: w, height: h }}
@@ -228,7 +245,7 @@ export const Tile = memo(function Tile({ card, state, order, editing, api, child
     }}>
     {order > 0 && <span className={'selectionOrder' + (order === 1 ? ' first' : '')} title={order === 1 ? 'A prompt from this selection continues here' : 'A prompt from this selection gets this as context'}>{order}</span>}
     <div className="face">
-      {children ?? (image ? <><img src={image.url} alt={image.name} draggable={false}/><div className="caption row"><span>{card.customTitle ? card.title : image.name}</span>{tools}</div></>
+      {children ?? (image ? <><img src={image.url} alt={image.name} draggable={false}/>{image.marks && <img className="marks" src={marksUrl(image)} alt="" draggable={false}/>}<div className="caption row"><span>{card.customTitle ? card.title : image.name}</span>{tools}</div></>
         : note ? editing ? <NoteEditor card={card} save={text => api.write(card,text)}/> : <>{tools}
           {card.customTitle || (card.text && noteTitle(card.text) !== card.title) ? <strong className="cardTitle">{card.title}</strong> : null}
           <Preview text={card.text || '*Empty note*'} length={Math.round(w*h/45)}/></>

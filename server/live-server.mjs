@@ -44,32 +44,41 @@ function activityStream(res) {
 }
 
 export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscription,runAgent} }) {
-  let previous = Promise.resolve()
   const runs = new Map()
-  function queue(task) {
-    const result = previous.then(task)
-    previous = result.catch(() => {})
-    return result
+  // Agents share one checkout, so a run also sees what others edit while it is active.
+  const active = new Set()
+  async function run(request,entry,onActivity) {
+    entry.edits = !request.explore
+    for (const other of active) {
+      if (entry.edits) other.shared = true
+      if (other.edits) entry.shared = true
+    }
+    active.add(entry)
+    try { return await runInCheckout(request,entry,onActivity) }
+    finally { active.delete(entry) }
   }
-  async function run({agent,prompt,explore,requested,history,resume,images},entry,onActivity) {
+  async function runInCheckout({agent,prompt,explore,requested,history,resume,images},entry,onActivity) {
     const { signal } = entry.abort
     try { await agents.subscription(agent,undefined,signal) }
     catch (e) { return entry.stopped ? {stopped:true} : {error:e.message} }
     signal.throwIfAborted()
-    let start, reply, error, files
+    let start, reply, error, files, usage
     const warnings = []
     try { start = await snapshot(cwd) }
     catch (e) { warnings.push('Cannot record the starting checkout. ' + e.message) }
     signal.throwIfAborted()
     try { reply = await agents.runAgent({agent,prompt,explore,history,resume,cwd,signal,catalog,requested,images,onActivity}) }
-    catch (e) { error = e.message }
+    catch (e) { error = e.message; usage = e.usage }
     const stopped = entry.stopped && !reply
     if (start && (!signal.aborted || entry.stopped) && !entry.disconnected) {
       try { files = await changes(cwd,start) }
       catch (e) { warnings.push('Cannot show changes. ' + e.message) }
     }
-    if (stopped) return {stopped:true,warning:warnings.join('\n') || undefined,files}
-    return { ...reply,error,warning:warnings.join('\n') || undefined,files }
+    // An Explore run cannot edit. Anything that changed meanwhile came from another agent.
+    if (entry.shared && explore) files = []
+    const shared = entry.shared && files?.length ? true : undefined
+    if (stopped) return {stopped:true,usage,shared,warning:warnings.join('\n') || undefined,files}
+    return { usage,...reply,error,shared,warning:warnings.join('\n') || undefined,files }
   }
 
   return async (req,res) => {
@@ -130,30 +139,25 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
       }
       if (path === '/stop') {
         if (typeof node !== 'string' || !node) return res.writeHead(400).end('Invalid canvas node ID.')
-        const active = runs.get(node)
-        if (active) {
-          active.stopped = true
-          active.abort.abort()
-          if (!active.started) active.resolve({stopped:true})
+        const entry = runs.get(node)
+        if (entry) {
+          entry.stopped = true
+          entry.abort.abort()
         }
         return json({})
       }
       if (typeof prompt !== 'string' || !prompt.trim()) return res.writeHead(400).end('Empty prompt')
       validateImages(request.images)
       if (request.stream === true) stream = activityStream(res)
-      entry = {abort,started:false,stopped:false,disconnected:false}
+      entry = {abort,stopped:false,disconnected:false}
       if (node !== undefined) runs.set(node,entry)
-      const stopped = new Promise(resolve => { entry.resolve = resolve })
-      const queued = queue(async () => {
-        if (entry.stopped || abort.signal.aborted) return {stopped:true}
-        entry.started = true
-        res.writeHead(200,{'Content-Type':stream ? ndjson : 'application/json'})
-        res.flushHeaders()
-        try { return await run(request,entry,stream?.report) }
-        catch (e) { if (entry.stopped) return {stopped:true}; throw e }
-      })
+      res.writeHead(200,{'Content-Type':stream ? ndjson : 'application/json'})
+      res.flushHeaders()
       try {
-        const result = await Promise.race([queued,stopped])
+        const result = await run(request,entry,stream?.report).catch(e => {
+          if (entry.stopped) return {stopped:true}
+          throw e
+        })
         if (stream) await stream.end(result)
         else json(result)
       }
