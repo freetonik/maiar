@@ -4,6 +4,10 @@ A visual canvas for multi-agent work. Development environment as a mindmape, bas
 
 ![](maiar_screenshot_1.png)
 
+## Video overview
+
+[![Maiar overview video](https://img.youtube.com/vi/9C2wIZ6R-ck/0.jpg)](https://www.youtube.com/watch?v=9C2wIZ6R-ck)
+
 ## Quick start
 
 Install Node.js 24+, Git, and your agent’s CLI. From the Maiar clone, run:
