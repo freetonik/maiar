@@ -657,6 +657,9 @@ dd { margin: 0; color: var(--text-2) }
 .empty button { pointer-events: auto }
 .empty h2 { font-size: 25px; letter-spacing: -.8px; margin: 26px 0 10px }
 .empty p { margin: 0 auto 22px; max-width: 460px }
+.locked { display: grid; place-content: center; height: 100vh; padding: 24px; text-align: center }
+.locked h2 { font-size: 22px; margin: 0 0 8px }
+.locked p { margin: 0; max-width: 400px }
 .emptyArt { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-linecap: round }
 .emptyArt rect, .emptyArt circle { fill: var(--surface) }
 .emptyArt .p { fill: var(--prompt); stroke: var(--prompt-line) }

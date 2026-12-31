@@ -14,11 +14,11 @@ async function serve(t, open) {
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const { port } = server.address()
-  const terminals = createTerminals({ cwd, port, open })
+  const terminals = createTerminals({ cwd, port, open, keys:{ has:key => key === 'good' } })
   server.on('upgrade',terminals.upgrade)
   const pages = []
   t.after(() => { terminals.stop(); for (const p of pages) p.terminate(); server.close() })
-  const url = (project = cwd) => `ws://127.0.0.1:${port}/terminals?project=${encodeURIComponent(project)}`
+  const url = (project = cwd,key = 'good') => `ws://127.0.0.1:${port}/terminals?project=${encodeURIComponent(project)}&key=${key}`
   async function page() {
     const socket = new WebSocket(url(),{ origin:`http://127.0.0.1:${port}` })
     pages.push(socket)
@@ -48,7 +48,7 @@ test('only this Maiar page can reach a shell', async t => {
   const { url, port } = await serve(t,async () => { opened++; return fake() })
   const good = `http://127.0.0.1:${port}`
   for (const [address,options] of [[url(),{ origin:'https://example.com' }],[url(),{}],[url(),{ origin:good, headers:{ host:'example.com' } }],
-    [url('/other'),{ origin:good }],[url().replace('/terminals','/else'),{ origin:good }]]) {
+    [url('/other'),{ origin:good }],[url(cwd,''),{ origin:good }],[url(cwd,'bad'),{ origin:good }],[url().split('&')[0],{ origin:good }],[url().replace('/terminals','/else'),{ origin:good }]]) {
     const socket = new WebSocket(address,options)
     const [error] = await once(socket,'error')
     assert.match(error.message,/403/)

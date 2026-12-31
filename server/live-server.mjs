@@ -7,7 +7,8 @@ import { snapshot, changes, projectFiles, readProjectFile, gitStatus, workingDif
 import { outputs, readOutput } from './outputs.mjs'
 
 const types = { '.js':'text/javascript', '.css':'text/css', '.html':'text/html', '.woff2':'font/woff2', '.svg':'image/svg+xml' }
-const endpoints = new Set(['/agent','/files','/stop','/source','/status','/diff','/output'])
+const endpoints = new Set(['/unlock','/agent','/files','/stop','/source','/status','/diff','/output'])
+export const lockedError = 'This browser is not connected to Maiar. Open the link shown in the terminal where Maiar runs.'
 const contextLimit = 256000
 const contextError = 'Prompt and context exceed 256,000 characters.'
 const ndjson = 'application/x-ndjson'
@@ -44,7 +45,7 @@ function activityStream(res) {
   return {report,end}
 }
 
-export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscription,runAgent} }) {
+export function createLiveHandler({ cwd,port,assets,catalog,keys,agents = {subscription,runAgent} }) {
   const runs = new Map()
   // Agents share one checkout, so a run also sees what others edit while it is active.
   const active = new Set()
@@ -98,6 +99,8 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
       return res.writeHead(200,{'Content-Type':types[extname(file)] ?? 'application/octet-stream'}).end(assets.get(file))
     }
     if (!endpoints.has(path) || !allowed(req,port)) return res.writeHead(403).end()
+    const unlocked = keys.has(req.headers['x-maiar-key'])
+    if (!unlocked && path !== '/unlock') return res.writeHead(401).end(lockedError)
     const abort = new globalThis.AbortController()
     let entry, stream
     res.on('close',() => { if (!res.writableEnded) { if (entry) entry.disconnected = true; abort.abort() } })
@@ -137,6 +140,13 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
       }
       const { project,node,prompt } = request
       if (project !== cwd) return res.writeHead(409).end('The project changed. Reload before sending.')
+      if (path === '/unlock') {
+        // A connected browser spends the link too, so none that still works stays in its history.
+        const key = keys.trade(request.code)
+        if (unlocked || key) return json({key})
+        keys.link()
+        return res.writeHead(401).end(lockedError)
+      }
       if (path === '/source') return json(await readProjectFile(cwd,request.path))
       if (path === '/output') {
         const bytes = await readOutput(cwd,request.path)

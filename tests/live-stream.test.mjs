@@ -20,7 +20,7 @@ async function fixture(t,agents) {
   await once(server,'listening')
   const {port} = server.address()
   const origin = 'http://127.0.0.1:'+port
-  server.on('request',createLiveHandler({cwd,port,assets:new Map(),agents:{subscription:async () => {},...agents}}))
+  server.on('request',createLiveHandler({cwd,port,assets:new Map(),keys:{has:() => true},agents:{subscription:async () => {},...agents}}))
   const post = (body,path = '/agent') => fetch(origin+path,{
     method:'POST',headers:{origin,'content-type':'application/json'},
     body:JSON.stringify({project:cwd,prompt:'fixture input',agent:'Codex',...body}),

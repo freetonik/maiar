@@ -8,7 +8,6 @@ import { commandLabel } from './agent-activity.mjs'
 const exec = promisify(execFile)
 
 // Claude Code's own sandbox limits what a command can do, whatever the model decides to run.
-// Local ports stay closed on macOS. Opening them would also let commands reach Maiar and its terminals.
 export async function claudeShell(cwd,env) {
   // Go refuses to run without a cache it can write to. Sharing the usual one would let a command change your own builds.
   const cache = join(homedir(),'.cache','maiar','go-build')
@@ -16,9 +15,13 @@ export async function claudeShell(cwd,env) {
   // Maiar runs git outside the sandbox after every run, so commands must not change what git does.
   const shared = await exec('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd,env}).catch(() => undefined)
   const denyWrite = [...new Set([join(cwd,'.git'),shared?.stdout.trim()].filter(Boolean))]
+  // On macOS local ports are all open or all closed, and tests need them. Linux gives each command its own.
+  // Maiar's port is then open too, so commands must not read the key that a browser keeps for it.
+  const library = join(homedir(),'Library')
+  const denyRead = ['Application Support/**/Local Storage','Application Support/**/storage/default','WebKit','Safari','Containers/com.apple.Safari'].map(path => join(library,path))
   const sandbox = {
     enabled:true, failIfUnavailable:true, allowUnsandboxedCommands:false, autoAllowBashIfSandboxed:true,
-    filesystem:{allowWrite:[cache],denyWrite},
+    network:{allowLocalBinding:true}, filesystem:{allowWrite:[cache],denyWrite,denyRead},
   }
   // The rule covers commands that auto-allow would still ask about, such as FOO=1 npm test.
   return {args:['--allowedTools','Bash','--settings',JSON.stringify({sandbox})],env:{...env,GOCACHE:cache}}

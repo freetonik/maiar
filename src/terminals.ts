@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { workspace } from './store.ts'
+import { pageKey, workspace } from './store.ts'
 
 // Shells run in the Maiar server. The page keeps a short text of each, outside the project state,
 // so output only ever redraws the node it belongs to.
@@ -21,7 +21,7 @@ function post(type: string, id: string, rest = {}) {
 
 export function connect() {
   if (socket) return
-  const mine = socket = new WebSocket(`ws://${location.host}/terminals?project=${encodeURIComponent(workspace.cwd)}`)
+  const mine = socket = new WebSocket(`ws://${location.host}/terminals?project=${encodeURIComponent(workspace.cwd)}&key=${pageKey()}`)
   mine.onopen = () => {
     for (const id of doomed) post('kill',id)
     doomed.clear()

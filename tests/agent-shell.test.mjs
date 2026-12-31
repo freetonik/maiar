@@ -35,4 +35,7 @@ test('commands cannot write to the git folder of a linked worktree', async t => 
   const {sandbox} = JSON.parse(args[args.indexOf('--settings')+1])
   assert.deepEqual(sandbox.filesystem.denyWrite,[join(linked,'.git'),join(main,'.git')])
   assert.deepEqual(sandbox.filesystem.allowWrite,[env.GOCACHE])
+  // Tests may open local ports, so the keys that browsers keep for Maiar must stay unreadable.
+  assert.equal(sandbox.network.allowLocalBinding,true)
+  assert.ok(sandbox.filesystem.denyRead.some(path => path.endsWith('Library/Application Support/**/Local Storage')))
 })

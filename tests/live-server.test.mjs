@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { createLiveHandler } from '../server/live-server.mjs'
+import { pageKeys } from '../server/page-keys.mjs'
 
 async function fixture(t, options = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(),'maiar-live-')))
@@ -24,10 +25,13 @@ async function fixture(t, options = {}) {
     ...options.agents,
   }
   const host = '127.0.0.1:4173'
-  const handler = createLiveHandler({cwd,port:4173,agents,assets:new Map()})
+  const shown = [], keys = pageKeys({port:4173,show:link => shown.push(link),file:join(cwd,'.git','browsers')})
+  keys.link()
+  const code = shown[0].split('#open=')[1], key = keys.trade(code)
+  const handler = createLiveHandler({cwd,port:4173,agents,assets:new Map(),keys})
   function start(path, body = {}, headers = {}) {
     const req = Readable.from([JSON.stringify({project:cwd,...body})])
-    Object.assign(req,{ method:'POST',url:path,headers:{host,origin:'http://' + host,'content-type':'application/json',...headers} })
+    Object.assign(req,{ method:'POST',url:path,headers:{host,origin:'http://' + host,'content-type':'application/json','x-maiar-key':key,...headers} })
     const res = Object.assign(new EventEmitter(),{
       destroyed:false,
       setHeader() {},
@@ -43,8 +47,42 @@ async function fixture(t, options = {}) {
     assert.equal(res.status,200,res.body ?? res.status + ' from ' + args[0])
     return JSON.parse(res.body)
   }
-  return { cwd,state,start,post }
+  return { cwd,state,start,post,shown,code }
 }
+
+test('nothing works without a key, and each link gives out one', async t => {
+  const { start,shown,code } = await fixture(t)
+  const none = {'x-maiar-key':undefined}
+  for (const path of ['/agent','/files','/stop','/source','/status','/diff','/output'])
+    for (const key of [undefined,'','undefined',code]) assert.equal((await start(path,{prompt:'Edit'},{'x-maiar-key':key}).done).status,401,path)
+  // A spent link opens nothing. Maiar then prints one new link, however often it is asked.
+  for (const given of [code,undefined,'',7]) assert.equal((await start('/unlock',{code:given},none).done).status,401)
+  assert.equal(shown.length,2)
+  const next = shown[1].split('#open=')[1]
+  assert.equal((await start('/unlock',{code:next},{...none,origin:'https://example.com'}).done).status,403)
+  const { key } = JSON.parse((await start('/unlock',{code:next},none).done).body)
+  assert.equal((await start('/files',{},{'x-maiar-key':key}).done).status,200)
+  assert.equal((await start('/unlock',{},{'x-maiar-key':key}).done).status,200)
+  assert.equal((await start('/unlock',{code:next},none).done).status,401)
+  // A connected browser spends a link too.
+  const last = shown[2].split('#open=')[1]
+  assert.equal((await start('/unlock',{code:last},{'x-maiar-key':key}).done).status,200)
+  assert.equal((await start('/unlock',{code:last},none).done).status,401)
+})
+
+test('a browser stays connected after a restart, and the saved file lets nobody in', async t => {
+  const folder = await mkdtemp(join(tmpdir(),'maiar-keys-'))
+  t.after(() => rm(folder,{recursive:true,force:true}))
+  const file = join(folder,'new','browsers'), shown = []
+  const first = pageKeys({port:1,file,show:link => shown.push(link)})
+  first.link()
+  const key = first.trade(shown[0].split('#open=')[1])
+  const again = pageKeys({port:1,file,show() {}})
+  assert.ok(again.has(key))
+  const saved = (await readFile(file,'utf8')).trim()
+  assert.ok(!saved.includes(key))
+  assert.ok(!again.has(saved) && !again.has('') && !again.has(undefined))
+})
 
 test('live endpoints require the local origin, host, JSON post, project and prompt', async t => {
   const { start,post } = await fixture(t)

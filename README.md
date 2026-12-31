@@ -12,7 +12,7 @@ npm ci
 npm run live -- /absolute/path/to/project
 ```
 
-Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep the tab and terminal open while agents run.
+Open the link it prints. It connects your browser and works once. After that, [127.0.0.1:4173](http://127.0.0.1:4173/) is enough, also after a restart. For another browser or port, open its address there and Maiar prints a new link. `localhost` doesn’t work. Keep the tab and terminal open while agents run.
 
 ## On the canvas
 
@@ -37,8 +37,8 @@ Copy [`.env.example`](.env.example) to `.env.local` for optional settings. Pass 
 Codex runs commands in its own sandbox. In Edit, Claude runs them inside [Claude Code’s sandbox](https://code.claude.com/docs/en/sandboxing). Linux needs `bubblewrap` and `socat` for that; macOS needs nothing extra. Without a working sandbox, Claude can still edit but not run anything. Claude’s commands:
 
 - can write in the project, except its `.git` folder, and in a few temporary folders. They can delete uncommitted work.
-- have no network, so install dependencies yourself first. On macOS they can’t open local ports either, so tests that start a server fail.
-- can read most of your files and Maiar’s environment variables. Whatever they print goes to Claude.
+- have no internet access, so install dependencies yourself first. Tests can start local servers. On macOS that also lets commands connect to anything else listening on your computer, such as a database or a dev server. On Linux they can’t.
+- can read Maiar’s environment variables and most of your files, except where common browsers keep Maiar’s key. Whatever they print goes to Claude.
 
 For [Antigravity](https://antigravity.google/docs/cli/headless/), install `agy` on your PATH and sign in. Maiar loads `agy models` at startup. Explore uses plan mode and denies writes, commands, MCP, browser execution and downloads. Edit uses accept-edits mode. It can’t receive images from Maiar.
 
@@ -54,7 +54,7 @@ Pi can read and search files in Explore mode. Edit adds file editing and writing
 
 Canvases live in browser storage per port and project path. CLIs keep separate session histories on disk. Switching agents shares branch text with the new provider. Agents may also send file contents, including ignored files.
 
-Terminals run as you, with no sandbox. Maiar listens only on this computer and refuses other websites, but other programs and users on it could connect.
+Terminals run as you, with no sandbox. Maiar listens only on this computer, and accepts only browsers you connected with its link. To disconnect them all, delete `~/.cache/maiar/browsers` and restart Maiar.
 
 ## Development
 

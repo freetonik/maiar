@@ -14,7 +14,7 @@ import { DiffContext, ExcerptChip } from './diff-lines.tsx'
 import { Editor, ContextPicker } from './drafts.tsx'
 import { Commands, Header, Outputs, RunStats, Tile, Content, FileChip, type TileApi } from './cards.tsx'
 import { LinkPreview, Links, MapView, World, usePan } from './canvas.tsx'
-import { claimSession, load, outputFile, projectFiles, save, read, workspace, writeTexts } from './store.ts'
+import { claimSession, load, outputFile, post, projectFiles, save, read, unlock, workspace, writeTexts } from './store.ts'
 import { convertChanges } from './change-texts.ts'
 import type { LegacyDiff } from './file-history.ts'
 import { agentInput, branchHistory, continuation, conversation, projectPaths } from './live.ts'
@@ -532,9 +532,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     stopping.current.add(id)
     report(id,{ kind:'tool', label:'Stopping…' })
     try {
-      const response = await fetch('/stop', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      const response = await post('/stop',{ node:id },
         // Runs in other tabs can hold every browser connection. Fall back to closing this one.
-        body:JSON.stringify({ project:workspace.cwd, node:id }), signal:AbortSignal.timeout(3000) })
+        AbortSignal.timeout(3000))
       if (!response.ok) throw new Error('Stop failed')
     } catch { controller.abort() }
   }
@@ -560,10 +560,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       const own = request.images ?? []
       const earlier = input.resume || card.agent === 'Antigravity' ? [] : [...new Set(request.earlier)].filter(f => !own.includes(f)).slice(-Math.max(1,8-own.length))
       const images = await agentImages(own.length < 8 ? [...own,...earlier] : own)
-      const response = await fetch('/agent', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stream:true, agent: card.agent, explore:card.explore, ...input, ...(images.length && { images }), project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
-      })
+      const response = await post('/agent',{ stream:true, agent:card.agent, explore:card.explore, ...input, ...(images.length && { images }), requested:card.requested, node:card.id },controller.signal)
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
       started = Date.now()
       update(card.id, { run: 'Running', startedAt:started, text: 'Working in the checkout…' })
@@ -1054,8 +1051,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         <rect className="p" x="8" y="26" width="66" height="40" rx="9"/><rect x="118" y="4" width="70" height="40" rx="9"/><rect x="118" y="52" width="70" height="36" rx="9"/><circle cx="214" cy="24" r="8"/>
         <path className="text" d="M20 41h40M20 51h26M130 18h44M130 28h30M130 65h44M130 75h22"/>
       </svg>
-      <h2>Think in space with {workspace.name}</h2>
-      <p>Every question is a node. Branch from any answer, pin code and images next to it, and keep the whole line of thought in view.</p>
+      <h2>The space for {workspace.name}</h2>
+      <p>Start with a template or just fire a new prompt.</p>
       <div className="starters">{starters.map(([label,text]) => <button key={label} onClick={() => branch(undefined,[],undefined,undefined,{ text, title:label, explore:true })}>{label}<ArrowRight size={15}/></button>)}</div>
       <button className="primary" onClick={newPrompt}><Plus size={16}/>New prompt<kbd>/</kbd></button>
     </div>}
@@ -1233,7 +1230,16 @@ if (workspace) {
   document.title = workspace.name + ' · Maiar'
   // Wait briefly for the font so text never reflows after the first frame.
   const font = Promise.race([document.fonts.load('14px "Inter Variable"'),new Promise(done => setTimeout(done,400))]).catch(() => {})
-  Promise.all([load(),font]).then(([{project, storageFailed}]) => app.render(<App initial={project} storageFailed={storageFailed}/>)).catch(e => app.render(e instanceof Error && e.message.includes('Close other Maiar tabs') ? e.message : 'Enable browser storage to open Maiar.'))
+  const start = async () => {
+    const connected = await unlock()
+    // Pasting the link into this tab does not load the page again.
+    addEventListener('hashchange',() => { if (connected) void unlock(); else location.reload() })
+    if (!connected) return app.render(<div className="locked"><h2>Connect this browser</h2><p>Open the link shown in the terminal where Maiar runs. You only need to do this once per browser and port.</p></div>)
+    const [{ project, storageFailed }] = await Promise.all([load(),font])
+    app.render(<App initial={project} storageFailed={storageFailed}/>)
+  }
+  start().catch(e => app.render(e instanceof TypeError ? 'Maiar did not answer. Check that it is running, then reload.'
+    : e instanceof Error && e.message.includes('Close other Maiar tabs') ? e.message : 'Enable browser storage to open Maiar.'))
 } else {
   app.render(<p>Start Maiar with <code>npm run live</code>.</p>)
 }

@@ -8,16 +8,34 @@ import { measured } from './images.ts'
 type Model = { id: string; name: string; efforts: string[] }
 export const workspace: { cwd: string; name: string; catalog: Record<string, Model[]> } = import.meta.env.MAIAR_WORKSPACE
 
+// Kept in this page's own storage and not in a cookie, which the browser would also send to every other local port.
+const keyName = 'maiar-key'
+export const pageKey = () => localStorage.getItem(keyName) ?? ''
+
+export const post = (path: string, data = {}, signal?: AbortSignal) => fetch(path, {
+  method:'POST', headers:{ 'Content-Type':'application/json', 'X-Maiar-Key':pageKey() }, body:JSON.stringify({ project:workspace.cwd, ...data }), signal,
+})
+
+// False if this browser has yet to open the link that Maiar prints.
+export async function unlock() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('open')
+  if (code) history.replaceState(history.state, '', location.pathname + location.search)
+  const response = await post('/unlock', { code })
+  if (response.status === 401) return false
+  if (!response.ok) throw new Error(await response.text() || 'Maiar request failed.')
+  const { key } = await response.json()
+  if (key) localStorage.setItem(keyName, key)
+  return true
+}
+
 export async function liveRequest<T>(path: string, data = {}, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
-    method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ project:workspace.cwd, ...data }), signal,
-  })
+  const response = await post(path, data, signal)
   if (!response.ok) throw new Error(await response.text() || 'Maiar request failed.')
   return response.json()
 }
 
 export async function outputFile(path: string) {
-  const response = await fetch('/output',{ method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ project:workspace.cwd, path }) })
+  const response = await post('/output', { path })
   if (!response.ok) throw new Error(await response.text() || 'Maiar could not read this file.')
   return response.blob()
 }

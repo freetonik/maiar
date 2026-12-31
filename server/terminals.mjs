@@ -25,7 +25,7 @@ const whole = (n,min,max) => Number.isInteger(n) ? Math.min(max,Math.max(min,n))
 
 // Shells live here, not in the page. The page gets a short text preview of each one,
 // and full output only for the one that is open. So a busy process never slows the canvas.
-export function createTerminals({ cwd, port, open = openShell }) {
+export function createTerminals({ cwd, port, keys, open = openShell }) {
   const shells = new Map()
   const pages = new Set()
   const server = new WebSocketServer({ noServer:true, maxPayload:1024 * 1024 })
@@ -152,8 +152,8 @@ export function createTerminals({ cwd, port, open = openShell }) {
   function upgrade(req,socket,head) {
     const host = '127.0.0.1:' + port
     const url = new URL(req.url,'http://' + host)
-    // A page from any other site must never reach a shell, nor a stale page the wrong folder.
-    if (url.pathname !== '/terminals' || req.headers.host !== host || req.headers.origin !== 'http://' + host || url.searchParams.get('project') !== cwd)
+    // Another site or program must never reach a shell, nor a stale page the wrong folder.
+    if (url.pathname !== '/terminals' || req.headers.host !== host || req.headers.origin !== 'http://' + host || url.searchParams.get('project') !== cwd || !keys.has(url.searchParams.get('key')))
       return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
     server.handleUpgrade(req,socket,head,page => {
       pages.add(page)
