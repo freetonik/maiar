@@ -16,7 +16,8 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 ## On the canvas
 
-- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. With Claude, **Edit + run** also lets it run commands such as tests. The node shows what the agent is doing while it runs, then how long it took, the tokens it used and the commands it ran.
+- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. In Edit, Codex and Claude can also run commands such as tests. The node shows what the agent is doing while it runs, then how long it took, the tokens it used and the commands it ran.
+- Ask Codex or Claude how something works and it can **draw a map**: code and notes joined by labelled arrows, grouped below its reply. Continue from any piece to ask about it. Undo removes the whole map.
 - Press `N` for a note. Paste or drop text, images and files anywhere. Open an image to draw on it and point something out to the agent.
 - Images an agent makes appear under its reply, up to four per run. Other files it makes are listed on the node. Files in ignored folders show up only if the reply names them.
 - Press `T` for a terminal in the project folder. The node shows its latest output, and you can attach it to a prompt. Its shell runs until you delete the node or stop Maiar.
@@ -33,7 +34,7 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 Copy [`.env.example`](.env.example) to `.env.local` for optional settings. Pass `--port 4180` after `npm run live --` to override `MAIAR_PORT`.
 
-Codex always runs commands in its own sandbox. Claude runs them only in **Edit + run**, inside [Claude Code’s sandbox](https://code.claude.com/docs/en/sandboxing), and the run fails if that can’t start. Linux needs `bubblewrap` and `socat`; macOS needs nothing extra. In Edit + run, commands:
+Codex runs commands in its own sandbox. In Edit, Claude runs them inside [Claude Code’s sandbox](https://code.claude.com/docs/en/sandboxing). Linux needs `bubblewrap` and `socat` for that; macOS needs nothing extra. Without a working sandbox, Claude can still edit but not run anything. Claude’s commands:
 
 - can write in the project, except its `.git` folder, and in a few temporary folders. They can delete uncommitted work.
 - have no network, so install dependencies yourself first. On macOS they can’t open local ports either, so tests that start a server fail.

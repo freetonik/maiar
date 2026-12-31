@@ -27,6 +27,7 @@ export function groupLayout(cards: Card[], groups: Group[] = []) {
       const card: Card = {
         id:group.id, kind:'group', title:group.name, text:'', time:'', x:0, y:0,
         parents:members.flatMap(c => c.parents), refs:members.flatMap(c => c.refs ?? []),
+        ...(members.every(c => c.drawn) && { drawn:'entry' as const }),
       }
       const { w,h } = size(card)
       card.x = first.x + (size(first).w-w)/2
@@ -39,11 +40,12 @@ export function groupLayout(cards: Card[], groups: Group[] = []) {
   const shown = cards.filter(c => !hidden.has(c.id))
   const project = (id: string) => hidden.get(id)?.id ?? id
   const layout = !folded.length ? shown : [...shown,...folded].map(c => {
-    if (c.kind !== 'group' && !c.parents.some(id => hidden.has(id)) && !c.refs?.some(id => hidden.has(id))) return c
+    const arrows = c.arrows?.filter(a => !hidden.has(a.to))
+    if (c.kind !== 'group' && !c.parents.some(id => hidden.has(id)) && !c.refs?.some(id => hidden.has(id)) && arrows?.length === c.arrows?.length) return c
     const parents = [...new Set(c.parents.map(project))].filter(id => id !== c.id)
     const refs = [...new Set(c.refs?.map(project))].filter(id => id !== c.id && !parents.includes(id))
     const excerpt = c.excerpt && { ...c.excerpt, node:project(c.excerpt.node) }
-    return { ...c, parents, refs, excerpt }
+    return { ...c, parents, refs, excerpt, ...(arrows && { arrows }) }
   })
   return { shown, layout, frames, hidden }
 }

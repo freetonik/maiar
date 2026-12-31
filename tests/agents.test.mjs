@@ -92,16 +92,7 @@ process.stdin.on('end', () => {
       assert.equal(flags[flags.indexOf('--sandbox')+1],'read-only')
       assert.ok(flags.includes('approval_policy="never"'))
     }
-    const shell = JSON.parse((await runAgent({agent:name,prompt,cwd,env,shell:true})).answer).args
-    const locked = JSON.parse((await runAgent({agent:name,prompt,cwd,env,shell:true,explore:true})).answer).args
-    assert.deepEqual(locked,flags)
-    if (name === 'Claude') {
-      assert.equal(shell[shell.indexOf('--tools')+1],'Read,Glob,Grep,Edit,Write,Bash')
-      const {sandbox} = JSON.parse(shell[shell.indexOf('--settings')+1])
-      assert.ok(sandbox.enabled && sandbox.failIfUnavailable)
-      assert.equal(sandbox.allowUnsandboxedCommands,false)
-      assert.ok(sandbox.filesystem.denyWrite.includes(join(cwd,'.git')))
-    } else assert.deepEqual(shell,JSON.parse(answer).args)
+    assert.ok(flags.some(flag => flag.includes('draw-tool.mjs')))
     const data = JSON.parse(answer)
     assert.equal(actualModel,name === 'Claude' ? 'claude-resolved' : 'test-codex')
     assert.ok(!data.args.includes('--model'))
@@ -111,8 +102,12 @@ process.stdin.on('end', () => {
     if (name === 'Claude') {
       assert.ok(data.args.includes('--restricted'))
       assert.ok(data.args.includes('acceptEdits'))
-      assert.equal(data.args[data.args.indexOf('--tools')+1],'Read,Glob,Grep,Edit,Write')
-      assert.ok(!data.args.includes('--allowedTools'))
+      assert.equal(data.args[data.args.indexOf('--tools')+1],'Read,Glob,Grep,Edit,Write,Bash')
+      assert.ok(!flags.includes('--settings') && !flags.includes('Bash'))
+      const {sandbox} = JSON.parse(data.args[data.args.indexOf('--settings')+1])
+      assert.ok(sandbox.enabled && sandbox.failIfUnavailable)
+      assert.equal(sandbox.allowUnsandboxedCommands,false)
+      assert.ok(sandbox.filesystem.denyWrite.includes(join(cwd,'.git')))
     } else assert.ok(data.args.includes('workspace-write'))
   }
   const catalog = {Codex:[{id:'test-codex',efforts:['high']}],Claude:[{id:'sonnet',efforts:['medium','high']}]}

@@ -33,7 +33,6 @@ export type Card = Point & {
   actualModel?: string
   cliSession?: string
   explore?: boolean
-  shell?: boolean
   startedAt?: number
   took?: number
   usage?: Usage
@@ -41,6 +40,8 @@ export type Card = Point & {
   customTitle?: boolean
   snippet?: {path:string; start:number; end:number; diffLabel?:string}
   terminal?: boolean
+  drawn?: 'entry' | 'part'
+  arrows?: { to: string; label?: string }[]
   omitParent?: boolean
   files?: Asset[]
   paths?: string[]
@@ -228,9 +229,10 @@ export function discardDraft(cards: Card[], id: string) {
 export function removeCards(cards: Card[], removed: Set<string>) {
   return cards.filter(c => !removed.has(c.id)).map(c => {
     const refs = c.refs?.some(id => removed.has(id)) ? c.refs.filter(id => !removed.has(id)) : undefined
+    const arrows = c.arrows?.some(a => removed.has(a.to)) ? c.arrows.filter(a => !removed.has(a.to)) : undefined
     const excerptRemoved = c.excerpt && removed.has(c.excerpt.node)
-    if (!refs && !excerptRemoved) return c
-    return { ...c, ...(refs && { refs }), ...(excerptRemoved && { excerpt:undefined }) }
+    if (!refs && !arrows && !excerptRemoved) return c
+    return { ...c, ...(refs && { refs }), ...(arrows && { arrows }), ...(excerptRemoved && { excerpt:undefined }) }
   })
 }
 
@@ -240,7 +242,8 @@ export function connected(project: Project): Project {
   const known = (id: string) => ids.has(id)
   const cards = project.cards.map(c => {
     const parents = !c.parents.every(known), refs = !(c.refs ?? []).every(known), excerpt = !!c.excerpt && !known(c.excerpt.node)
-    return parents || refs || excerpt ? { ...c, ...(parents && { parents:c.parents.filter(known) }), ...(refs && { refs:c.refs!.filter(known) }), ...(excerpt && { excerpt:undefined }) } : c
+    const arrows = !(c.arrows ?? []).every(a => known(a.to))
+    return parents || refs || excerpt || arrows ? { ...c, ...(arrows && { arrows:c.arrows!.filter(a => known(a.to)) }), ...(parents && { parents:c.parents.filter(known) }), ...(refs && { refs:c.refs!.filter(known) }), ...(excerpt && { excerpt:undefined }) } : c
   })
   const groups = project.groups?.flatMap(g => {
     const members = g.members.filter(known)
@@ -275,11 +278,11 @@ export function turn(cards: Card[], position: Point | Card, text: string, refs: 
     time: now(), parents: draft?.parents ?? (parent ? [parent.id] : []),
     x: position.x, y: position.y, session: draft?.session, omitParent: draft?.omitParent,
     excerpt: draft?.omitParent ? undefined : draft?.excerpt,
-    settings: draft?.settings, explore:draft?.explore, shell:draft?.shell,
+    settings: draft?.settings, explore:draft?.explore,
   }
   const results: Card[] = models.map(agent => ({
     id: uid(), kind: 'note', parents: [prompt.id], agent, run: 'Queued', session: prompt.session,
-    requested: prompt.settings?.[agent] ?? {}, explore:prompt.explore, shell:agent === 'Claude' ? prompt.shell : undefined,
+    requested: prompt.settings?.[agent] ?? {}, explore:prompt.explore,
     x: prompt.x + size(prompt).w + 100, y: prompt.y, time: now(), title: text.split('\n')[0], text: 'Waiting for the checkout…',
   }))
   const height = results.reduce((sum,c) => sum + size(c).h + 54, -54)

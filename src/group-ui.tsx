@@ -28,7 +28,7 @@ export function NodeGroup({ frame, selected, receiving, dim, toggle, edit }: {
   const { x,y,w,h } = rect
   const folded = group.collapsed
   const action = folded ? 'Expand group' : 'Collapse group'
-  return <div className={'nodeGroup ' + (folded ? 'folded' : 'expanded') + (selected ? ' selected' : '') + (receiving ? ' receiving' : '') + (dim ? ' dim' : '')}
+  return <div className={'nodeGroup ' + (folded ? 'folded' : 'expanded') + (selected ? ' selected' : '') + (receiving ? ' receiving' : '') + (dim ? ' dim' : '') + (members[0]?.drawn ? ' drawn' : '')}
     style={{ left:x, top:y, width:w, height:h }}>
     <div className="groupHead row" data-group={group.id} title={group.name}
       onDoubleClick={e => { if (!(e.target as Element).closest('button')) toggle() }}>

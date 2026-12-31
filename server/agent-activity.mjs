@@ -34,6 +34,7 @@ function toolLabel(name, input, display = name) {
     case 'ls': case 'list_directory': return path ? 'List ' + path : 'List files'
     case 'bash': case 'powershell': case 'run_command':
       return commandLabel(input?.command ?? input?.CommandLine)
+    case 'mcp__maiar__draw_map': case 'maiar/draw_map': return typeof input?.title === 'string' ? 'Draw “' + input.title + '”' : 'Draw a map'
     case 'todowrite': case 'update_plan': return 'Update plan'
     default: return 'Use ' + display
   }
@@ -61,8 +62,10 @@ export function activityReader(agent,cwd,onActivity) {
         const path = item.changes?.[0]?.path
         return report('tool',typeof path === 'string' && path ? 'Edit ' + path : 'Edit files')
       }
-      case 'mcp_tool_call': return report('tool',toolLabel(item.tool,item.arguments,
-        typeof item.server === 'string' ? item.server + '/' + item.tool : item.tool))
+      case 'mcp_tool_call': {
+        const name = typeof item.server === 'string' ? item.server + '/' + item.tool : item.tool
+        return report('tool',toolLabel(item.server === 'maiar' ? name : item.tool,item.arguments,name))
+      }
       case 'web_search': return report('tool',item.query ? 'Search “' + item.query + '”' : 'Search the web')
       case 'todo_list': return report('tool','Update plan')
       case 'reasoning': return report('thinking','Thinking…')

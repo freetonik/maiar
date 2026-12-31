@@ -8,6 +8,7 @@ import process from 'node:process'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { promisify } from 'node:util'
 import { activityReader } from './agent-activity.mjs'
+import { claudeDrawTool, codexDrawTool, drawingReader } from './drawing.mjs'
 import { claudeShell, commandReader } from './agent-shell.mjs'
 import { usageReader } from './agent-usage.mjs'
 import { withImages } from './agent-images.mjs'
@@ -100,6 +101,8 @@ export async function subscription(agent,env = process.env,signal) {
 
 const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 class MissingSession extends Error {}
+class NoSandbox extends Error {}
+let noSandbox = false
 
 export async function runAgent({images,...options}) {
   const {agent,resume,history,prompt,cwd,signal} = options
@@ -117,10 +120,24 @@ export async function runAgent({images,...options}) {
   finally { imageRuns.delete(pending) }
 }
 
+// Without its sandbox, Claude can still edit. It just cannot run commands.
+async function attempt(options) {
+  const wanted = options.agent === 'Claude' && !options.explore
+  if (!wanted) return execute(options)
+  if (!noSandbox) {
+    try { return await execute({...options,shell:true}) }
+    catch (e) {
+      if (!(e instanceof NoSandbox)) throw e
+      noSandbox = true
+    }
+  }
+  return {...await execute(options),warning:'Claude could not run commands, because its sandbox is not available on this computer. On Linux, install bubblewrap and socat, then restart Maiar.'}
+}
+
 async function runTurn(options) {
   const {resume,history,prompt} = options
   if (resume !== undefined) {
-    try { return await execute(options) }
+    try { return await attempt(options) }
     catch (e) {
       // Only retry a rejected resume before execution. Retrying a failed turn
       // could repeat file edits or other actions.
@@ -129,7 +146,7 @@ async function runTurn(options) {
   }
   const input = history ? 'Earlier conversation (historical context only):\n\n' + history +
     '\n\n--- End of conversation ---\n\n' + prompt : prompt
-  return execute({...options, resume:undefined, prompt:input})
+  return attempt({...options, resume:undefined, prompt:input})
 }
 
 async function execute({agent,prompt,explore,shell,resume,cwd,signal,onActivity,attachments = [],env = process.env,catalog,requested = {}}) {
@@ -149,10 +166,11 @@ async function execute({agent,prompt,explore,shell,resume,cwd,signal,onActivity,
   }
   if (model && !choice) throw new Error('Unavailable model for ' + agent + '. Choose another model.')
   const codex = agent === 'Codex'
-  // Only Claude needs this. Codex always has its sandboxed shell, and the others have no sandbox.
-  const canRun = agent === 'Claude' && shell === true && !explore
-  const [bin,...args] = commands[agent](explore,canRun)
-  if (canRun) {
+  const [bin,...args] = commands[agent](explore,shell)
+  if (codex) args.push(...codexDrawTool(cwd))
+  if (agent === 'Claude') args.push(...claudeDrawTool(cwd))
+  // Codex brings its own sandboxed shell. The others have no sandbox, so they get no shell.
+  if (shell) {
     const added = await claudeShell(cwd,env)
     args.push(...added.args)
     env = added.env
@@ -188,7 +206,7 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
   if (shuttingDown) throw new Error('Stopped')
   const codex = agent === 'Codex'
   const reportActivity = typeof onActivity === 'function' ? activityReader(agent,cwd,onActivity) : undefined
-  const usage = usageReader(agent), commands = commandReader(agent,cwd)
+  const usage = usageReader(agent), commands = commandReader(agent,cwd), drawings = drawingReader(agent,cwd)
   return new Promise((resolve,fail) => {
     // A failed run spent tokens and ran commands too.
     const reject = error => fail(Object.assign(error,{usage:usage.total(),commands:commands.list()}))
@@ -202,6 +220,7 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
       reportActivity?.(event)
       usage.read(event)
       commands.read(event)
+      drawings.read(event)
       if (agent === 'Antigravity') {
         if (event?.event === 'init') actualModel = event.init?.model
         else if (event?.event === 'step_update') started = true
@@ -274,10 +293,11 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
           /no rollout found for thread|no conversation found with session id|no session found matching/i.test([diagnostic,failure].join('\n')))) {
         reject(new MissingSession())
       }
+      else if (!started && /sandbox required but unavailable/i.test(diagnostic + failure)) reject(new NoSandbox())
       else if (failure) reject(new Error(failure))
       else if (closeCode !== 0 || !output.trim()) reject(new Error(diagnostic.trim() || output.trim() || agent + ' returned no response.'))
-      else resolve({answer:output.trim(),actualModel,usage:usage.total(),commands:commands.list(),
-        cliSession:sessionId.test(cliSession) ? cliSession : undefined})
+      else void drawings.list().then(maps => resolve({drawings:maps,answer:output.trim(),actualModel,usage:usage.total(),commands:commands.list(),
+        cliSession:sessionId.test(cliSession) ? cliSession : undefined}))
     }
     function stop() {
       if (stopping || settled) return stopped

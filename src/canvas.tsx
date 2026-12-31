@@ -3,41 +3,10 @@ import { X } from 'lucide-react'
 import { bounds, contextIds, inRectangle, size, zoomAt, type Point, type Card, type Camera } from './graph.ts'
 import { dragNodes, groupAt, type GroupFrame } from './groups.ts'
 import { useCamera, type CameraStore } from './camera.ts'
+import { arrowGeometry, edgeGeometry } from './edges.ts'
 
-// Conversation runs left to right. Context feeds in from above, below or the side,
-// always at the same corner, so the two never read as one another.
-type Port = Point & { nx: number; ny: number }
-export function edgeGeometry(from: Card, to: Card, ref = false) {
-  const a = size(from), b = size(to)
-  const excerpt = to.excerpt?.node === from.id && !to.omitParent
-  let start: Port, end: Port
-  if (!ref) {
-    start = { x:from.x + a.w, y:from.y + (excerpt && from.changes?.length ? a.h - 25 : a.h/2), nx:1, ny:0 }
-    end = { x:to.x, y:to.y + b.h/2, nx:-1, ny:0 }
-  } else {
-    const port = to.x + Math.min(34,b.w/2)
-    const below = from.y > to.y + b.h - 12, above = from.y + a.h < to.y + 12
-    if (below || above) {
-      const ny = below ? 1 : -1
-      end = { x:port, y:below ? to.y + b.h : to.y, nx:0, ny }
-      start = port > from.x + a.w ? { x:from.x + a.w, y:from.y + a.h/2, nx:1, ny:0 }
-        : port < from.x ? { x:from.x, y:from.y + a.h/2, nx:-1, ny:0 }
-        : { x:Math.max(from.x + 24,Math.min(from.x + a.w - 24,port)), y:below ? from.y : from.y + a.h, nx:0, ny:-ny }
-    } else {
-      const right = from.x + a.w/2 > to.x + b.w/2
-      start = { x:right ? from.x : from.x + a.w, y:from.y + a.h/2, nx:right ? -1 : 1, ny:0 }
-      end = { x:right ? to.x + b.w : to.x, y:to.y + b.h*.8, nx:right ? 1 : -1, ny:0 }
-    }
-  }
-  const dx = Math.abs(end.x-start.x), dy = Math.abs(end.y-start.y)
-  const reach = (p: Port) => p.nx ? Math.max(36,Math.min(dx*.5 + dy*.12,320)) : Math.max(32,Math.min(dy*.6 + dx*.08,280))
-  const c1 = { x:start.x + start.nx*reach(start), y:start.y + start.ny*reach(start) }
-  const c2 = { x:end.x + end.nx*reach(end), y:end.y + end.ny*reach(end) }
-  return { x:start.x, y:start.y, endX:end.x, endY:end.y, turn:end.nx < 0 ? 0 : end.nx ? 180 : end.ny > 0 ? -90 : 90,
-    middle:{ x:(start.x + 3*c1.x + 3*c2.x + end.x)/8, y:(start.y + 3*c1.y + 3*c2.y + end.y)/8 },
-    curve:`M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x + end.nx*7},${end.y + end.ny*7}` }
-}
-
+const below = (card: Card) => !!card.files || !!card.drawn
+const ignore = () => {}
 type LinkProps = { cards: Card[]; path: Set<string> | null; lit?: Set<string>; spot?: string; camera: CameraStore; detach: (draft: string, id: string) => void }
 type EdgeHover = { from: Card; to: Card; ref: boolean }
 
@@ -57,28 +26,39 @@ export const Links = memo(function Links({ cards, path, lit, spot, camera, detac
   const byId = useMemo(() => new Map(cards.map(c => [c.id,c])),[cards])
   const weight = { '--normal':Math.max(1.7,1.5/zoom), '--active':Math.max(2.2,2.4/zoom), '--dash':Math.max(6,5.5/zoom), '--hit':18/zoom } as CSSProperties
   const tip = Math.max(1,.85/zoom)
+  const arrows = useMemo(() => {
+    const drawn = cards.filter(c => c.drawn)
+    return drawn.flatMap(from => (from.arrows ?? []).flatMap(({ to, label }) => {
+      const target = byId.get(to)
+      return target ? [{ from, to:target, label, shape:arrowGeometry(from,target,drawn.filter(c => c !== from && c !== target)) }] : []
+    }))
+  },[cards,byId])
   const from = hover && byId.get(hover.from.id), to = hover && byId.get(hover.to.id)
-  const middle = from && to && edgeGeometry(from,to,hover.ref || !!to.files).middle
+  const middle = from && to && edgeGeometry(from,to,hover.ref || below(to)).middle
   return <>
     <svg className={'links' + (lit ? ' focused' : '')} width="1" height="1" style={weight}>
       {cards.map(to => [...new Set([...to.parents, ...to.refs ?? []])].map(id => {
         const from = byId.get(id)
-        if (!from) return null
+        // One line leads to a map. The rest of it hangs together by its arrows.
+        if (!from || to.drawn === 'part') return null
         const ref = !to.parents.includes(id) || !!(to.omitParent && to.refs?.includes(id))
         const excluded = !ref && !!to.omitParent
         const excerpt = !ref && !excluded && to.excerpt?.node === id
         const active = !excluded && !!(path ? path.has(id) && path.has(to.id) : lit?.has(to.id) && (ref || lit.has(id)))
-        const { x, y, endX, endY, turn, curve } = edgeGeometry(from,to,ref || !!to.files)
+        const { x, y, endX, endY, turn, curve } = edgeGeometry(from,to,ref || below(to))
         return <Edge key={id + to.id} from={from} to={to} refEdge={ref} hover={point} x={x} y={y} endX={endX} endY={endY} turn={turn} curve={curve}
           flow={to.run === 'Running'} tip={tip}
           kind={(ref ? 'reference' : excluded ? 'excluded' : excerpt ? 'excerptLink' : 'thread') +
             (active || spot === id && lit?.has(to.id) ? ' highlight' : path ? ' dim' : '') +
             (hover?.from.id === id && hover.to.id === to.id ? ' hover' : '')}/>
       }))}
+      {arrows.map(({ from, to, shape:{ x, y, endX, endY, turn, curve } }) => <Edge key={'a' + from.id + to.id} from={from} to={to} refEdge={false} hover={ignore} x={x} y={y} endX={endX} endY={endY} turn={turn} curve={curve}
+        flow={false} tip={tip} kind={'arrow' + (path?.has(from.id) || path?.has(to.id) ? ' highlight' : '')}/>)}
     </svg>
+    {arrows.map(({ from, to, label, shape }) => label && <span key={from.id + to.id} className="arrowLabel" style={{ translate:`${shape.middle.x}px ${shape.middle.y}px`, '--unscale':Math.min(1.7,Math.max(1,.8/zoom)) } as CSSProperties}>{label}</span>)}
     {middle && from && to && <div className={'edgeLabel' + (hover.ref ? ' context' : '')} style={{ translate:`${middle.x}px ${middle.y}px`, '--unscale':1/zoom } as CSSProperties}
       onPointerEnter={() => point(hover)} onPointerLeave={() => point()}>
-      <span>{hover.ref ? 'Context' : to.files ? 'Made by this run' : to.omitParent ? 'Branch only, not in context' : to.excerpt?.node === from.id ? 'Selected lines' : from.agent || from.kind !== 'prompt' ? 'Continues' : 'Reply'}</span>
+      <span>{hover.ref ? 'Context' : to.files || to.drawn ? 'Made by this run' : to.omitParent ? 'Branch only, not in context' : to.excerpt?.node === from.id ? 'Selected lines' : from.agent || from.kind !== 'prompt' ? 'Continues' : 'Reply'}</span>
       {hover.ref && <em>{from.title}</em>}
       {to.draft && !to.omitParent && <button title="Remove from context" onClick={() => { setHover(undefined); detach(to.id,from.id) }}><X size={13}/></button>}
     </div>}

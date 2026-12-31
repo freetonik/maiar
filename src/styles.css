@@ -99,10 +99,11 @@ main, .canvas { position: fixed; inset: 0; user-select: none }
 .links .hit { stroke: transparent; stroke-width: var(--hit); pointer-events: stroke; stroke-linecap: butt }
 .links .reference { stroke: color-mix(in srgb, var(--violet) 75%, var(--bg)); color: color-mix(in srgb, var(--violet) 75%, var(--bg)) }
 .links .reference .line { stroke-dasharray: 1 var(--dash) }
+.links .arrow { stroke: var(--text-3); color: var(--text-3) }
 .links .excluded { opacity: .35 }
 .links .excluded .line { stroke-dasharray: var(--dash) var(--dash) }
 .links .excerptLink { stroke: var(--teal); color: var(--teal) }
-.links.focused > g:not(.highlight, .hover) { opacity: .5 }
+.links.focused > g:not(.highlight, .hover, .arrow) { opacity: .5 }
 .links .highlight, .links .hover { stroke: var(--blue); color: var(--blue) }
 .links :is(.highlight, .hover) .line { stroke-width: var(--active) }
 .links .reference:is(.highlight, .hover) { stroke: var(--violet); color: var(--violet) }
@@ -118,6 +119,10 @@ main, .canvas { position: fixed; inset: 0; user-select: none }
 .edgeLabel.context { color: var(--violet-text) }
 .edgeLabel em { font-style: normal; font-weight: 450; color: var(--text-2); overflow: hidden; text-overflow: ellipsis }
 .edgeLabel button { padding: 3px; margin: -2px -5px -2px 0; color: var(--text-3) }
+.arrowLabel {
+  position: absolute; z-index: 1; padding: 2px 8px; border-radius: 8px; background: var(--bg); color: var(--text-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; pointer-events: none;
+  transform: scale(var(--unscale)) translate(-50%,-50%); transform-origin: 0 0;
+}
 @keyframes appear { from { opacity: 0 } }
 
 /* Nodes */
@@ -410,6 +415,7 @@ article.draft:is(:hover,.selected) .resizeDraft { opacity: 1 }
 .nodeGroup { position: absolute; pointer-events: none; color: var(--violet-text) }
 .nodeGroup.expanded::before { content: ''; position: absolute; inset: -18px; border: 1.5px solid color-mix(in srgb, var(--violet) 26%, transparent); background: color-mix(in srgb, var(--violet) 5%, transparent); border-radius: 28px; transition: background .15s, border-color .15s }
 .groupHead { pointer-events: auto; position: absolute; cursor: default; padding: 4px 5px 4px 11px; gap: 6px; border-radius: 11px; background: var(--violet-soft) }
+.nodeGroup.drawn .groupHead { z-index: 1 }
 .nodeGroup.selected .groupHead { box-shadow: 0 0 0 2px var(--blue) }
 .nodeGroup.selected.expanded::before { border-color: var(--blue) }
 .nodeGroup.receiving .groupHead { box-shadow: 0 0 0 3px var(--violet) }

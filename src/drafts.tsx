@@ -26,19 +26,15 @@ export function Editor({ card, byId, picking, activate, closer, update, toggle, 
   const ids = contextIds(card)
   const parent = card.excerpt || card.omitParent ? undefined : card.parents[0]
   const thread = parent ? branchHistory(card,byId) : []
-  // Codex runs commands in both modes. Only Claude needs a choice.
-  const modes = [['Explore','Read-only investigation',{explore:true,shell:undefined}],
-    ['Edit','Allow changes to the checkout',{explore:false,shell:undefined}],
-    ...models.includes('Claude') ? [['Edit + run','Claude can also run commands such as tests. They can write only in this project and have no network',{explore:false,shell:true}] as const] : []] as const
-  const mode = card.explore ? 'Explore' : card.shell && models.includes('Claude') ? 'Edit + run' : 'Edit'
   const detached = card.omitParent && card.parents.length === 1 && !ids.includes(card.parents[0]) && byId.has(card.parents[0])
   return <div className="composer" onPointerDownCapture={e => {
     if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.target as Element).closest('textarea,button,input,select')) activate()
   }} onClick={e => { if (e.target instanceof HTMLTextAreaElement) closer() }}>
     <div className="meta row"><Header card={card}/>
       <div className="modeSwitch row" aria-label="Agent permissions">
-        {modes.map(([name,title,changes]) => <button key={name} aria-pressed={mode === name} title={title}
-          onClick={() => update(changes)}>{name}</button>)}
+        {[true,false].map(explore => <button key={String(explore)} aria-pressed={!!card.explore === explore}
+          title={explore ? 'Read-only investigation' : 'Allow changes to the checkout. Codex and Claude can also run commands, such as tests'}
+          onClick={() => update({explore})}>{explore ? 'Explore' : 'Edit'}</button>)}
       </div>
       <button className="end" title="Discard draft" onClick={discard}><Trash2/></button>
     </div>

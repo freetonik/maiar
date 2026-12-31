@@ -29,6 +29,7 @@ import { readRun, report, runSlots } from './activity.ts'
 import { combine, record, revert, type Step } from './undo.ts'
 import { agentImages, measured, sortOutputs } from './images.ts'
 import { fileName, placeOutputs } from './outputs.ts'
+import { placeDrawing, snippetSize, snippetText, type Drawing } from './drawing.ts'
 import { connect as connectTerminals, killShell, onSettled, shell } from './terminals.ts'
 import { replyUsage, type Usage } from './usage.ts'
 import { changeSettings, useSettings } from './settings.ts'
@@ -38,7 +39,7 @@ type Modal = 'context' | 'help' | { view: Card[]; fileIndex?: number; highlight?
   | { group: Group | null } | { files: History[] } | { file: History; pair: [string, string]; highlight?: Excerpt } | null
 type View = { cam: Camera; selected: string; focus: boolean }
 type Toast = { text: string; failed?: boolean; action?: { label: string; run: () => void } }
-type RunResult = { answer?: string; error?: string; warning?: string; files?: LegacyDiff[]; actualModel?: string; cliSession?: string; stopped?: boolean; usage?: Usage; shared?: boolean; outputs?: Parameters<typeof sortOutputs>[0]; commands?: Card['commands'] }
+type RunResult = { answer?: string; error?: string; warning?: string; files?: LegacyDiff[]; actualModel?: string; cliSession?: string; stopped?: boolean; usage?: Usage; shared?: boolean; outputs?: Parameters<typeof sortOutputs>[0]; commands?: Card['commands']; drawings?: Drawing[] }
 const sourceView = () => import('./source-view.tsx')
 const SourceView = lazy(sourceView)
 const compareView = () => import('./compare-view.tsx')
@@ -88,7 +89,7 @@ function SettingsMenu({ fail }: { fail: (message: string) => void }) {
 }
 
 const starters = [
-  ['Give me a tour','Give me a short tour of this codebase: what it does, the main parts, and how a request flows through them. Link the key files.'],
+  ['Give me a tour','Give me a short tour of this codebase: what it does, the main parts, and how a request flows through them. Link the key files. If you can draw a map, draw one of the main flow.'],
   ['Find rough edges','Look for the three most valuable small improvements in this codebase. Explain each with the files involved.'],
   ['Review my changes','Review the uncommitted changes in this checkout. Point out bugs and risky parts first.'],
 ]
@@ -371,8 +372,10 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   }
   useEffect(() => {
     if (!notificationTarget) return
-    const card = byId.get(notificationTarget)
-    if (card) { setSource(undefined); locate(card) }
+    const card = byId.get(notificationTarget), group = groups?.find(g => g.id === notificationTarget)
+    if (card || group) setSource(undefined)
+    if (card) locate(card)
+    else if (group) locateGroup(group)
     setNotificationTarget(undefined)
   },[notificationTarget])
   function newSession(name: string, entry?: string) {
@@ -397,15 +400,15 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   function branch(parent?: Card, refs: string[] = parent && parent.id === current?.id ? selection.slice(1) : [], excerpt?: Excerpt, quote?: string, start: Partial<Card> = {}): Card {
     setTrail(undefined)
     // Notes, code and files are material to work with, not messages to continue.
-    // A picture a run made continues that conversation, with the picture attached.
-    const maker = parent?.files && !quote ? byId.get(parent.parents[0]) : undefined
+    // A picture or a map a run made continues that conversation, with the piece attached.
+    const maker = (parent?.files || parent?.drawn) && !quote ? byId.get(parent.parents[0]) : undefined
     if (parent && maker) return branch(maker,[parent.id,...refs.filter(id => id !== parent.id)],excerpt,quote,start)
     const material = parent && parent.kind !== 'prompt' && !parent.agent && !quote ? parent : undefined
     if (material) refs = [material.id,...refs.filter(id => id !== material.id)]
     const draft: Card = {
       id: uid(), kind: 'prompt', title: quote?.trim().slice(0,40) || 'Untitled prompt', time: now(),
       text: quote ? quotedText(quote) : '', omitParent: !!quote,
-      ...continuation(cards, parent), explore:parent?.explore, shell:parent?.shell,
+      ...continuation(cards, parent), explore:parent?.explore,
       parents: parent && !parent.draft && !material ? [parent.id] : [], refs: material ? refs : refs.filter(id => id !== parent?.id), session: session.id, x: 0, y: 0, excerpt,
     }
     const { w, h } = size(draft)
@@ -462,11 +465,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   function chooseLines(range: NonNullable<Card['snippet']>,code:string,ask:boolean) {
     setSource(undefined)
     const title = range.diffLabel ? range.path+' · Working tree '+range.diffLabel : range.path + ':' + range.start + (range.end === range.start ? '' : '–'+range.end)
-    const fence = '`'.repeat(Math.max(3,...Array.from(code.matchAll(/`+/g),m => m[0].length+1)))
-    const text = title+'\n'+fence+(range.diffLabel ? 'diff' : '')+'\n'+code+'\n'+fence
-    const lines = code.split('\n')
-    const snippet = drop({ id:uid(), kind:'note', parents:[], title, text, snippet:range, time:now(), session:session.id, x:0, y:0,
-      width:Math.max(300,Math.min(620,Math.max(...lines.map(l => l.length))*7.3 + 84)), height:Math.max(110,Math.min(420,lines.length*19 + 66)) })
+    const text = snippetText(title,code,range.diffLabel ? 'diff' : '')
+    const snippet = drop({ id:uid(), kind:'note', parents:[], title, text, snippet:range, time:now(), session:session.id, x:0, y:0, ...snippetSize(code) })
     if (!ask) {
       setProject(p => ({...p,cards:[...p.cards,snippet]}),'Pin snippet')
       setTrail(undefined)
@@ -562,12 +562,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       const images = await agentImages(own.length < 8 ? [...own,...earlier] : own)
       const response = await fetch('/agent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stream:true, agent: card.agent, explore:card.explore, shell:card.shell, ...input, ...(images.length && { images }), project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
+        body: JSON.stringify({ stream:true, agent: card.agent, explore:card.explore, ...input, ...(images.length && { images }), project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
       started = Date.now()
       update(card.id, { run: 'Running', startedAt:started, text: 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel, cliSession, stopped, usage, shared, outputs, commands } = response.headers.get('content-type')?.includes('ndjson')
+      const { answer, error, warning, files, actualModel, cliSession, stopped, usage, shared, outputs, commands, drawings } = response.headers.get('content-type')?.includes('ndjson')
         ? await readRun<RunResult>(response,a => { if (!stopping.current.has(card.id)) report(card.id,a) }) : await response.json() as RunResult
       const spent = { ...took(), ...replyUsage(card.agent,usage,!!input.resume && cliSession === input.resume,request.sessionUsage) }
       let changes
@@ -590,6 +590,11 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         changes, sharedChanges:shared, outputs:made.others.length ? made.others : undefined, commands, actualModel, cliSession, ...spent, time: now() })
       setProject(p => placeOutputs(p,card.id,made.images,now()))
       if (!stopped) alert(!!error)
+      if (drawings?.length) {
+        setProject(p => drawings.reduce((p,drawing) => placeDrawing(p,card.id,drawing,now()),p),'Map')
+        const last = latest.current.cards.at(-1)!, shown = latest.current.groups?.find(g => g.members.includes(last.id))?.id ?? last.id
+        setToast({ text:agentLabel(card.agent!) + ' drew “' + drawings.at(-1)!.title + '”', action:{ label:'Show', run:() => setNotificationTarget(shown) } })
+      }
     } catch (e) {
       if (!controller.signal.aborted) alert(true)
       update(card.id, { ...took(), ...(controller.signal.aborted ? { run: 'Stopped', text: 'Stopped by you.' } :
@@ -987,7 +992,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     { id:'help', label:'Canvas guide', icon:<CircleHelp/>, keys:'?', keywords:'help shortcuts', run:() => setModal('help') },
   ]
   const reading = modal && typeof modal === 'object' && 'view' in modal && modal.view.length === 1 ? byId.get(modal.view[0].id) ?? modal.view[0] : undefined
-  const before = reading && byId.get(reading.parents[0]), after = reading && cards.find(c => !c.draft && !c.files && c.parents[0] === reading.id)
+  const before = reading && byId.get(reading.parents[0]), after = reading && cards.find(c => !c.draft && !c.files && !c.drawn && c.parents[0] === reading.id)
   const read1 = (card?: Card) => { if (card) { setModal({ view:[card] }); if (shown.includes(card)) select(card.id) } }
   return <OpenFile.Provider value={openSource}><DiffContext.Provider value={diffActions}><main className={trail ? 'tracing' : ''}
     onPointerDownCapture={e => { if (!(e.target as Element).closest('.popup,.modelPicker,.trigger,[data-menu]')) setMenu(null) }}

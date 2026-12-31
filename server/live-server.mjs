@@ -58,7 +58,7 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     try { return await runInCheckout(request,entry,onActivity) }
     finally { active.delete(entry) }
   }
-  async function runInCheckout({agent,prompt,explore,shell,requested,history,resume,images},entry,onActivity) {
+  async function runInCheckout({agent,prompt,explore,requested,history,resume,images},entry,onActivity) {
     const { signal } = entry.abort
     try { await agents.subscription(agent,undefined,signal) }
     catch (e) { return entry.stopped ? {stopped:true} : {error:e.message} }
@@ -69,8 +69,9 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     catch (e) { warnings.push('Cannot record the starting checkout. ' + e.message) }
     signal.throwIfAborted()
     const since = Date.now()
-    try { reply = await agents.runAgent({agent,prompt,explore,shell,history,resume,cwd,signal,catalog,requested,images,onActivity}) }
+    try { reply = await agents.runAgent({agent,prompt,explore,history,resume,cwd,signal,catalog,requested,images,onActivity}) }
     catch (e) { error = e.message; usage = e.usage; commands = e.commands }
+    if (reply?.warning) warnings.push(reply.warning)
     const stopped = entry.stopped && !reply
     if (start && (!signal.aborted || entry.stopped) && !entry.disconnected) {
       try { files = await changes(cwd,start) }

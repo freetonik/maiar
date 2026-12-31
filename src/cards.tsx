@@ -293,7 +293,7 @@ export const Tile = memo(function Tile({ card, state, order, editing, api, child
           {card.customTitle || (card.text && noteTitle(card.text) !== card.title) ? <strong className="cardTitle">{card.title}</strong> : null}
           <Preview text={card.text || '*Empty note*'} length={Math.round(w*h/45)}/></>
         : card.snippet ? <><div className="meta row"><FileCode2 size={15}/>
-            <strong title={card.title}>{card.customTitle ? card.title : card.snippet.path.split('/').at(-1)}</strong><span className="modelName">{card.snippet.diffLabel ?? card.snippet.start + (card.snippet.end > card.snippet.start ? '–' + card.snippet.end : '')}</span>{tools}</div>
+            <strong title={card.title}>{card.customTitle ? card.title : card.snippet.path.split('/').at(-1)}</strong><span className="modelName">{(card.customTitle ? card.snippet.path.split('/').at(-1) + ' ' : '') + (card.snippet.diffLabel ?? card.snippet.start + (card.snippet.end > card.snippet.start ? '–' + card.snippet.end : ''))}</span>{tools}</div>
           <Snippet path={card.snippet.path} start={card.snippet.start} code={snippetCode(card.text)} diff={!!card.snippet.diffLabel}/></>
         : card.terminal ? <><div className="meta row"><SquareTerminal size={15}/><strong title={card.title}>{card.title}</strong><TerminalStatus card={card}/>{tools}</div><TerminalFace card={card}/></>
         : <><div className="meta row"><Header card={card}/>{tools}</div><Face card={card} expand={expand} save={path => api.output(card,path)}/></>)}
