@@ -2,6 +2,8 @@
 
 A local canvas for exploring code with Codex, Claude Code, Antigravity, or Pi. Branch conversations, pin snippets, and review Git changes alongside the prompts that produced them.
 
+![](maiar_screenshot_1.png)
+
 ## Quick start
 
 Install Node.js 24+, Git, and your agent’s CLI. From the Maiar clone, run:
@@ -12,23 +14,18 @@ npm ci
 npm run live -- /absolute/path/to/project
 ```
 
-Open the link it prints. It connects your browser and works once. After that, [127.0.0.1:4173](http://127.0.0.1:4173/) is enough, also after a restart. For another browser or port, open its address there and Maiar prints a new link. `localhost` doesn’t work. Keep the tab and terminal open while agents run.
-
 ## On the canvas
 
 - Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. In Edit, Codex and Claude can also run commands such as tests. The node shows what the agent is doing while it runs, then how long it took, the tokens it used and the commands it ran.
-- Ask Codex or Claude how something works and it can **draw a map**: code and notes joined by labelled arrows, grouped below its reply. Continue from any piece to ask about it. Undo removes the whole map.
+- Ask Codex or Claude how something works and it can **draw a map in maiar**: code and notes joined by labelled arrows, grouped below its reply.
 - Press `N` for a note. Paste or drop text, images and files anywhere. Open an image to draw on it and point something out to the agent.
 - Images an agent makes appear under its reply, up to four per run. Other files it makes are listed on the node. Files in ignored folders show up only if the reply names them.
 - Press `T` for a terminal in the project folder. The node shows its latest output, and you can attach it to a prompt. Its shell runs until you delete the node or stop Maiar.
 - Blue links carry the conversation. Violet links carry extra context. Drag the violet link on a draft to any node to attach it, and check the chips for what the agent will receive.
 - Open **Files** or click a path in a reply to browse the project tree next to one file. Select lines to ask a question or pin a snippet.
 - Continue from a reply or branch from an earlier node. Shift-select nodes to move, group, or arrange them.
-- Click the Git branch to review all changes.
 
 `Ctrl/⌘ K` finds nodes, files and actions. `Ctrl/⌘ Z` undoes canvas edits, not file changes. Press `?` for everything else. Theme and scroll behavior are in settings.
-
-**All branches share one checkout.** Up to five agents can run at once in a tab, and it’s up to you to keep those that edit out of each other’s way. When runs overlap, a node’s changes can include another agent’s edits. Stopping a run leaves edits on disk. Use trusted projects and back up your work first.
 
 ## Configuration and storage
 
@@ -63,6 +60,18 @@ npm test
 npm run lint
 npm run build
 ```
+
+# Some random ideas
+
+- Worktrees (per node? per linear path?)
+- Context as a programmable pipeline (Connect several inputs to a node that transforms them. Summarize branches into a decision, extract constraints, request an independent critique, compress a session, etc. Reuse the result in later prompts and keep links to its sources.)
+- Living requirements (Write a property the implementation must maintain. Connect it to an implementation branch and check it again after relevant.)
+- Conditional/speculative execution (Draw paths that run with conditions, e.g. test fail -> fix/review path triggered)
+- Time travel (Edit an earlier prompt and generate an alternative downstream path; preserve the original, both can be used for further context)
+- Fork & merge with conditions (e.g. fork - give two agents the same problem independently, ask a third to pick the solution, merge - chosen solution continues the linear path downstream)
+- Background agents (prompt node watches for file change, db commit, signal etc and runs)
+- Export canvas (maybe attach it to a pull request)
+- Multiplayer!
 
 ## License
 
