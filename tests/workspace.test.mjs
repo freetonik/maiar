@@ -60,11 +60,22 @@ test('arranging selection preserves groups and leaves unselected cards in place'
   assert.equal(result[3],cards[3])
 })
 
-test('Explore survives sends and retries and a permission change prevents native resume', () => {
+test('Explore survives sends and retries, and Codex and Claude keep their session when the mode changes', () => {
   const parent = {...cards[1],agent:'Codex',cliSession:'session',explore:false}
   const draft = {...cards[0],id:'draft',parents:[parent.id],explore:true,draft:['Codex']}
   const nodes = new Map([[parent.id,parent]])
-  assert.equal(conversation(draft,nodes).cliSession,undefined)
+  const session = (agent,from,to) => {
+    const reply = {...parent,agent,explore:from}
+    return conversation({...draft,explore:to},new Map([[reply.id,reply]])).cliSession
+  }
+  for (const [from,to] of [[false,true],[true,false],[undefined,true]]) {
+    for (const agent of ['Codex','Claude']) assert.equal(session(agent,from,to),'session')
+    for (const agent of ['Local','Antigravity']) assert.equal(session(agent,from,to),undefined)
+  }
+  assert.equal(session('Local',undefined,false),'session')
+  // A second branch still starts over, so it cannot see the first.
+  const sibling = {...cards[0],id:'sibling',parents:[parent.id]}
+  assert.equal(conversation(draft,new Map([...nodes,[sibling.id,sibling]])).cliSession,undefined)
   const [prompt,result] = turn([],draft,'Explain',[],['Codex'])
   assert.ok(result.explore)
   assert.ok(turn([],prompt,'Explain',[],['Codex'])[1].explore)

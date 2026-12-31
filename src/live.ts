@@ -98,8 +98,10 @@ export function conversation(draft: Card, byId: Map<string, Card>): Conversation
   // An unsent draft or a detached prompt has not continued this thread.
   const branched = Array.from(byId.values()).some(c => c.kind === 'prompt' && !c.draft &&
     !c.omitParent && !c.excerpt && c.parents[0] === parent.id)
+  // Every run gets its mode anew. Codex and Claude also apply it to a session that began in the other one.
+  const modeFits = !!parent.explore === !!draft.explore || parent.agent === 'Codex' || parent.agent === 'Claude'
   return {prompt, history, ...(images.length && {images}), ...(earlier.length && {earlier}), agent:parent.agent, parentId:parent.id, sessionUsage:parent.sessionUsage,
-    cliSession:branched || !!parent.explore !== !!draft.explore ? undefined : parent.cliSession}
+    cliSession:branched || !modeFits ? undefined : parent.cliSession}
 }
 
 export function agentInput(request: ReturnType<typeof conversation>, agent: Card['agent']) {
