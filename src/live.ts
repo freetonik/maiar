@@ -28,7 +28,7 @@ export function livePrompt(draft: Card, byId: Map<string, Card>) {
     if (part?.node === id) return [part.path + ' ' + part.label + ' · ' + part.revision + '\n' + part.text]
     const node = byId.get(id)!
     if (node.paths) return []
-    if (!node.files) return [(node.agent ?? 'You') + '\n' + node.text]
+    if (!node.files) return [(node.terminal ? 'Terminal output' : node.agent ?? 'You') + '\n' + node.text]
     return node.files.filter(file => !file.type.startsWith('image/')).map(file => {
       if (!/^(text\/|application\/json)/.test(file.type)) throw new Error('Only text and image attachments are supported. Remove ' + file.name + ' to send.')
       const data = atob(file.url.split(',')[1])

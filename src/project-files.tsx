@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronRight, File, FileCode2, FileImage, FileJson, FileTerminal, FileText, Folder, FolderOpen, Link2, X } from 'lucide-react'
+import { ChevronRight, File, FileCode2, FileImage, FileJson, FileTerminal, FileText, Folder, FolderOpen, Link2, Search } from 'lucide-react'
 import { projectFiles } from './store.ts'
 
 type FolderNode = { dirs: Map<string, FolderNode>; files: string[] }
@@ -109,17 +109,22 @@ function highlightName(name: string, fullPath: string, query: string): ReactNode
   return parts
 }
 
-export function ProjectFiles({ attached, editing, attach, open, close }: {
-  open: (path: string) => void; attached: string[]; editing: boolean; attach: (paths: string[]) => void; close: () => void
+// Folders stay open between visits.
+let unfolded = new Set<string>()
+
+const parents = (path = '') => path.split('/').slice(0, -1).map((_, i, dirs) => 'd:' + dirs.slice(0, i + 1).join('/'))
+
+export function ProjectFiles({ current, attached, editing, attach, open }: {
+  current?: string; open: (path: string) => void; attached: string[]; editing: boolean; attach: (paths: string[]) => void
 }) {
   const [paths, setPaths] = useState<string[]>()
   const [error, fail] = useState('')
   const [showSkel, setShowSkel] = useState(false)
   const [query, search] = useState('')
   const [picked, pick] = useState<string[]>([])
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const [expanded, setExpanded] = useState(() => new Set([...unfolded, ...parents(current)]))
   const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(() => new Set())
-  const [activeKey, setActiveKey] = useState<string | null>(null)
+  const [activeKey, setActiveKey] = useState(current && 'f:' + current)
   const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -129,6 +134,10 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
       .catch(e => { clearTimeout(timer); fail(String(e)) })
     return () => clearTimeout(timer)
   }, [])
+
+  useEffect(() => { unfolded = expanded }, [expanded])
+  // The filter has the cursor, except on touch screens, where it would open the keyboard.
+  useEffect(() => { if (matchMedia('(pointer: coarse)').matches) listRef.current?.focus({ preventScroll: true }) }, [])
 
   const normQuery = query.trim().toLowerCase()
   const filtering = normQuery.length > 0
@@ -145,10 +154,10 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
 
   const activeIdx = useMemo(() => {
     if (!rows.length) return -1
-    if (!activeKey) return 0
     const idx = rows.findIndex(r => r.key === activeKey)
-    return idx >= 0 ? idx : 0
-  }, [rows, activeKey])
+    // Enter opens the first match, not the folder it is in.
+    return idx >= 0 ? idx : filtering ? rows.findIndex(r => r.kind === 'file') : 0
+  }, [rows, activeKey, filtering])
 
   useEffect(() => {
     if (activeIdx < 0) return
@@ -175,6 +184,12 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
     }
   }
 
+  function go(row?: FlatRow) {
+    if (!row) return
+    setActiveKey(row.key)
+    if (row.kind === 'file' && row.path !== current) open(row.path)
+  }
+
   function togglePick(path: string) {
     if (attached.includes(path)) return
     pick(prev => prev.includes(path) ? prev.filter(p => p !== path) : [...prev, path])
@@ -183,10 +198,10 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const inInput = e.target instanceof HTMLInputElement && e.target.type === 'search'
     if (e.key === 'Escape') {
+      if (!query) return
       e.preventDefault()
       e.stopPropagation()
-      if (query) search('')
-      else close()
+      search('')
       return
     }
     // These keys work the list, not the canvas behind it.
@@ -195,17 +210,15 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
     const cur = rows[activeIdx]
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      const next = rows[Math.min(rows.length - 1, activeIdx + 1)]
-      if (next) setActiveKey(next.key)
+      go(rows[activeIdx + 1])
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      const prev = rows[Math.max(0, activeIdx - 1)]
-      if (prev) setActiveKey(prev.key)
+      go(rows[activeIdx - 1])
     } else if (e.key === 'ArrowRight' && (!inInput || !query)) {
       e.preventDefault()
       if (!cur || cur.kind !== 'dir') return
       if (!cur.open) setDirOpen(cur.key, true)
-      else if (rows[activeIdx + 1]?.parentKey === cur.key) setActiveKey(rows[activeIdx + 1].key)
+      else if (rows[activeIdx + 1]?.parentKey === cur.key) go(rows[activeIdx + 1])
     } else if (e.key === 'ArrowLeft' && (!inInput || !query)) {
       e.preventDefault()
       if (!cur) return
@@ -214,7 +227,7 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
     } else if (e.key === 'Enter' && cur) {
       e.preventDefault()
       if (cur.kind === 'dir') setDirOpen(cur.key, !cur.open)
-      else open(cur.path)
+      else go(cur)
     } else if (e.key === ' ' && !inInput && cur) {
       e.preventDefault()
       if (cur.kind === 'dir') setDirOpen(cur.key, !cur.open)
@@ -222,9 +235,8 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
     }
   }
 
-  return <div className="popup projectTree" onKeyDown={onKeyDown}>
-    <div className="row"><strong>Project files</strong><button type="button" className="end" title="Close files" onClick={close}><X size={16}/></button></div>
-    <input type="search" autoFocus aria-label="Find project files" placeholder="Filter by path" value={query} onChange={e => search(e.target.value)}/>
+  return <aside className="projectTree" onKeyDown={onKeyDown}>
+    <label className="treeFilter"><Search size={14}/><input type="search" autoFocus aria-label="Find project files" placeholder="Filter files" value={query} onChange={e => search(e.target.value)}/></label>
     <div ref={listRef} className="treeRows" role="tree" tabIndex={0} aria-label="Project file tree">
       {error ? <div className="treeEmpty">{error}</div> :
         !paths ? (showSkel ? <div className="treeSkel" aria-busy="true" aria-label="Loading files">
@@ -250,25 +262,19 @@ export function ProjectFiles({ attached, editing, attach, open, close }: {
           const checked = isAttached || picked.includes(row.path)
           return <div key={row.key} data-key={row.key} role="treeitem" aria-level={row.depth + 1}
             aria-selected={active} data-active={active} data-checked={checked}
-            className="treeRow treeFile" title={row.path} draggable
-            style={{ '--depth': row.depth } as CSSProperties}
-            onClick={() => setActiveKey(row.key)}
-            onDragStart={e => e.dataTransfer.setData('application/x-maiar-file', row.path)}>
+            aria-current={row.path === current || undefined} className="treeRow treeFile" title={row.path}
+            style={{ '--depth': row.depth } as CSSProperties} onClick={() => go(row)}>
             <input type="checkbox" checked={checked} disabled={isAttached}
-              aria-label={'Select ' + row.path}
+              aria-label={'Select ' + row.path} title="Select for a prompt" tabIndex={-1}
               onClick={e => e.stopPropagation()}
               onChange={() => togglePick(row.path)}/>
-            <button type="button" className="treeFileBtn" tabIndex={-1}
-              onClick={e => { e.stopPropagation(); setActiveKey(row.key); open(row.path) }}>
-              {fileIcon(row.name)}
-              <span className="treeName">{highlightName(row.name, row.path, normQuery)}</span>
-            </button>
+            {fileIcon(row.name)}
+            <span className="treeName">{highlightName(row.name, row.path, normQuery)}</span>
           </div>
         })}
     </div>
-    <small>Drag a file onto a node or select files together. Only paths go to the agent.</small>
-    <button type="button" className="primary" disabled={!picked.length} onClick={() => attach(picked)}>
-      <Link2 size={15}/>{editing ? 'Attach to draft' : 'Start a prompt'}{picked.length > 0 && ' · ' + picked.length}
-    </button>
-  </div>
+    <div className="treeFoot">{picked.length ? <button type="button" className="primary" title="Only paths go to the agent" onClick={() => attach(picked)}>
+      <Link2 size={15}/>{editing ? 'Attach to draft' : 'Start a prompt'} · {picked.length}
+    </button> : <small>Tick files to use them in a prompt.</small>}</div>
+  </aside>
 }

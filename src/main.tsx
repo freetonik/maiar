@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, Columns2, Copy, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Image, Layers, LayoutGrid, Maximize, Minus, Monitor, Moon, Mouse, Paperclip, Pencil, PenLine, Plus, Redo2, RotateCcw, Search, Settings2, SquareDashedMousePointer, StickyNote, Sun, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, Columns2, Copy, CornerDownRight, Expand, FileCode2, Focus, FolderTree, GitBranch, Image, Layers, LayoutGrid, Maximize, Minus, Monitor, Moon, Mouse, Paperclip, Pencil, PenLine, Plus, Redo2, RotateCcw, Search, Settings2, SquareDashedMousePointer, SquareTerminal, StickyNote, Sun, Trash2, Undo2, X } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './styles.css'
 import { agentLabel, addContext, alternatives, bounds, busy, contextIds, detailLevel, discardDraft, fit, moveCards, neighbor, noteTitle, now, nudge, overview, picture, place, settle, quotedText, related, removeCards, sessionEntry, size, tints, turn, uid, visible, written, zoomAt,
@@ -8,14 +8,13 @@ import { agentLabel, addContext, alternatives, bounds, busy, contextIds, detailL
 import { arrange, dropNodes, groupLayout, remainingGroups, toggleMembers } from './groups.ts'
 import { GroupForm, NodeGroup } from './group-ui.tsx'
 import { FilePicker, FileBar, FilePins } from './history-ui.tsx'
-import { ProjectFiles } from './project-files.tsx'
 import type { History } from './file-history.ts'
 import type { Excerpt } from './diff-context.ts'
 import { DiffContext, ExcerptChip } from './diff-lines.tsx'
 import { Editor, ContextPicker } from './drafts.tsx'
-import { Header, RunStats, Tile, Content, FileChip, type TileApi } from './cards.tsx'
+import { Commands, Header, Outputs, RunStats, Tile, Content, FileChip, type TileApi } from './cards.tsx'
 import { LinkPreview, Links, MapView, World, usePan } from './canvas.tsx'
-import { claimSession, load, projectFiles, save, read, workspace, writeTexts } from './store.ts'
+import { claimSession, load, outputFile, projectFiles, save, read, workspace, writeTexts } from './store.ts'
 import { convertChanges } from './change-texts.ts'
 import type { LegacyDiff } from './file-history.ts'
 import { agentInput, branchHistory, continuation, conversation, projectPaths } from './live.ts'
@@ -28,20 +27,23 @@ import { Help } from './help.tsx'
 import { Palette, type Command } from './palette.tsx'
 import { readRun, report, runSlots } from './activity.ts'
 import { combine, record, revert, type Step } from './undo.ts'
-import { agentImages, measured } from './images.ts'
+import { agentImages, measured, sortOutputs } from './images.ts'
+import { fileName, placeOutputs } from './outputs.ts'
+import { connect as connectTerminals, killShell, onSettled, shell } from './terminals.ts'
 import { replyUsage, type Usage } from './usage.ts'
 import { changeSettings, useSettings } from './settings.ts'
 
-type Menu = 'sessions' | 'agents' | 'drafts' | 'tree' | 'settings' | { card: Card; at: Point } | { canvas: Point } | null
-type Modal = 'context' | 'help' | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { delete: string[] } | { session: string } | { rename: Card }
+type Menu = 'sessions' | 'agents' | 'drafts' | 'settings' | { card: Card; at: Point } | { canvas: Point } | null
+type Modal = 'context' | 'help' | { view: Card[]; fileIndex?: number; highlight?: Excerpt } | { delete: string[] } | { session: string } | { rename: Card } | { terminal: Card }
   | { group: Group | null } | { files: History[] } | { file: History; pair: [string, string]; highlight?: Excerpt } | null
 type View = { cam: Camera; selected: string; focus: boolean }
 type Toast = { text: string; failed?: boolean; action?: { label: string; run: () => void } }
-type RunResult = { answer?: string; error?: string; warning?: string; files?: LegacyDiff[]; actualModel?: string; cliSession?: string; stopped?: boolean; usage?: Usage; shared?: boolean }
+type RunResult = { answer?: string; error?: string; warning?: string; files?: LegacyDiff[]; actualModel?: string; cliSession?: string; stopped?: boolean; usage?: Usage; shared?: boolean; outputs?: Parameters<typeof sortOutputs>[0]; commands?: Card['commands'] }
 const sourceView = () => import('./source-view.tsx')
 const SourceView = lazy(sourceView)
 const compareView = () => import('./compare-view.tsx')
 const CompareView = lazy(compareView)
+const TerminalView = lazy(() => import('./terminal-view.tsx'))
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
 
 function frame(cards: Card[]) {
@@ -128,6 +130,9 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       fresh.current.add(c.id)
       setTimeout(() => fresh.current.delete(c.id),450)
     }
+    // A shell lives as long as its node.
+    const kept = new Set(after.cards.map(c => c.id))
+    for (const c of before.cards) if (c.terminal && !kept.has(c.id)) killShell(c.id)
     latest.current = after
     const moving = glide && !reducedMotion() ? new Map(after.cards.flatMap(c => {
       const was = known.get(c.id)
@@ -196,8 +201,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
   const [focus, setFocus] = useState(false)
   const [trail, setTrail] = useState<{ file: History; cam: Camera; selection: string[] }>()
   const [menu, setMenu] = useState<Menu>(null)
-  const [source, setSource] = useState<{path?:string;line?:number}>()
-  const openSource = useCallback((path:string,line?:number) => {
+  const [source, setSource] = useState<{git?:boolean;path?:string;line?:number}>()
+  const openSource = useCallback((path?:string,line?:number) => {
     setMenu(null)
     setSource({path,line})
   },[])
@@ -285,6 +290,13 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       if (file?.type.startsWith('image/') && !file.width) void measured(file).then(files => { if (files.width) update(card.id,{ files:[files] }) })
     }
   },[])
+
+  const terminals = cards.some(c => c.terminal)
+  useEffect(() => {
+    if (!terminals) return
+    onSettled((id,text) => { if (latest.current.cards.some(c => c.id === id && c.text !== text)) update(id,{ text }) })
+    connectTerminals()
+  },[terminals])
 
   // Keep the current zoom when everything fits. Otherwise move to a view that does.
   const bring = useCallback((nodes: Card[], extra: Card[] = []) => {
@@ -382,15 +394,18 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const cam = camera.goal()
     return { x:(p.x-cam.x)/cam.zoom, y:(p.y-cam.y)/cam.zoom }
   }
-  function branch(parent?: Card, refs: string[] = parent && parent.id === current?.id ? selection.slice(1) : [], excerpt?: Excerpt, quote?: string, start: Partial<Card> = {}) {
+  function branch(parent?: Card, refs: string[] = parent && parent.id === current?.id ? selection.slice(1) : [], excerpt?: Excerpt, quote?: string, start: Partial<Card> = {}): Card {
     setTrail(undefined)
     // Notes, code and files are material to work with, not messages to continue.
+    // A picture a run made continues that conversation, with the picture attached.
+    const maker = parent?.files && !quote ? byId.get(parent.parents[0]) : undefined
+    if (parent && maker) return branch(maker,[parent.id,...refs.filter(id => id !== parent.id)],excerpt,quote,start)
     const material = parent && parent.kind !== 'prompt' && !parent.agent && !quote ? parent : undefined
     if (material) refs = [material.id,...refs.filter(id => id !== material.id)]
     const draft: Card = {
       id: uid(), kind: 'prompt', title: quote?.trim().slice(0,40) || 'Untitled prompt', time: now(),
       text: quote ? quotedText(quote) : '', omitParent: !!quote,
-      ...continuation(cards, parent), explore:parent?.explore,
+      ...continuation(cards, parent), explore:parent?.explore, shell:parent?.shell,
       parents: parent && !parent.draft && !material ? [parent.id] : [], refs: material ? refs : refs.filter(id => id !== parent?.id), session: session.id, x: 0, y: 0, excerpt,
     }
     const { w, h } = size(draft)
@@ -434,6 +449,16 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     show(note)
     if (!text) setWriting(note.id)
   }
+  function newTerminal(at?: Point) {
+    const count = cards.filter(c => c.terminal).length
+    const card = drop({ id:uid(), kind:'note', terminal:true, parents:[], title:'Terminal' + (count ? ' ' + (count+1) : ''), text:'', time:now(), session:session.id, x:0, y:0, width:460, height:250 },at)
+    setProject(p => ({...p,cards:[...p.cards,card]}),'New terminal')
+    setTrail(undefined)
+    show(card)
+    setModal({ terminal:card })
+  }
+  // An agent gets what a terminal shows when you send.
+  const upToDate = () => new Map(cards.map(c => [c.id,c.terminal ? { ...c, text:shell(c.id)?.text ?? c.text } : c]))
   function chooseLines(range: NonNullable<Card['snippet']>,code:string,ask:boolean) {
     setSource(undefined)
     const title = range.diffLabel ? range.path+' · Working tree '+range.diffLabel : range.path + ':' + range.start + (range.end === range.start ? '' : '–'+range.end)
@@ -474,7 +499,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     setMenu(null)
     if (!ids.length) return
     const doomed = related(cards,ids)
-    if (cards.some(c => doomed.has(c.id) && busy(c))) setModal({delete:ids})
+    if (cards.some(c => doomed.has(c.id) && (busy(c) || shell(c.id)?.job))) setModal({delete:ids})
     else removeNodes(ids,doomed)
   }
   function removeNodes(ids: string[], doomed: Set<string>) {
@@ -537,12 +562,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       const images = await agentImages(own.length < 8 ? [...own,...earlier] : own)
       const response = await fetch('/agent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stream:true, agent: card.agent, explore:card.explore, ...input, ...(images.length && { images }), project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
+        body: JSON.stringify({ stream:true, agent: card.agent, explore:card.explore, shell:card.shell, ...input, ...(images.length && { images }), project: workspace.cwd, requested: card.requested, node:card.id }), signal: controller.signal,
       })
       if (!response.ok) throw new Error(await response.text() || 'Agent request failed.')
       started = Date.now()
       update(card.id, { run: 'Running', startedAt:started, text: 'Working in the checkout…' })
-      const { answer, error, warning, files, actualModel, cliSession, stopped, usage, shared } = response.headers.get('content-type')?.includes('ndjson')
+      const { answer, error, warning, files, actualModel, cliSession, stopped, usage, shared, outputs, commands } = response.headers.get('content-type')?.includes('ndjson')
         ? await readRun<RunResult>(response,a => { if (!stopping.current.has(card.id)) report(card.id,a) }) : await response.json() as RunResult
       const spent = { ...took(), ...replyUsage(card.agent,usage,!!input.resume && cliSession === input.resume,request.sessionUsage) }
       let changes
@@ -559,9 +584,11 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         })
         fail('Browser storage failed. Changes may be lost on reload.')
       }
+      const made = await sortOutputs(outputs)
       if (controller.signal.aborted) { update(card.id, { run:'Stopped', text:'Stopped by you.', ...spent }); return }
       update(card.id, { run: stopped ? 'Stopped' : error ? 'Failed' : 'Complete', text: [stopped ? 'Stopped by you.' : error || answer,warning].filter(Boolean).join('\n\n'),
-        changes, sharedChanges:shared, actualModel, cliSession, ...spent, time: now() })
+        changes, sharedChanges:shared, outputs:made.others.length ? made.others : undefined, commands, actualModel, cliSession, ...spent, time: now() })
+      setProject(p => placeOutputs(p,card.id,made.images,now()))
       if (!stopped) alert(!!error)
     } catch (e) {
       if (!controller.signal.aborted) alert(true)
@@ -578,7 +605,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const text = draft.text.trim()
     if (!text || !draft.draft) return
     let request
-    try { request = conversation(draft, byId) }
+    try { request = conversation(draft, upToDate()) }
     catch (e) { fail(e instanceof Error ? e.message : String(e)); return }
     const [prompt, ...results] = turn(cards, draft, text, draft.refs ?? [], draft.draft)
     const root = (s: Session) => s.id === draft.session && !s.root && s.id !== overview.id ? { ...s, root: prompt.id } : s
@@ -600,7 +627,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     if (!card.agent || !card.run) return
     const parent = byId.get(card.parents[0])!
     const [,result] = turn(cards, parent, parent.text, parent.refs ?? [], [card.agent])
-    try { void run(result, conversation(parent,byId)) }
+    try { void run(result, conversation(parent,upToDate())) }
     catch (e) { fail(e instanceof Error ? e.message : String(e)); return }
     setProject(p => ({ ...p, cards: [...p.cards, result] }))
     setMenu(null)
@@ -612,7 +639,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const draft = target?.draft ? target : branch(target)
     const existing = projectPaths(draft,byId)
     const fresh = paths.filter(path => !existing.includes(path)).sort()
-    setMenu(null)
+    setSource(undefined)
     if (!fresh.length) return
     const same = shown.find(c => c.paths?.length === fresh.length && c.paths.every((p,i) => fresh[i] === p))
     const group = same ?? place([...cards,draft], {
@@ -649,6 +676,21 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       if (draft) { select(draft.id); bring([draft],nodes) }
       else { setSelection(nodes.length === 1 ? [nodes[0].id] : nodes.map(n => n.id)); bring(nodes) }
     } catch { fail('The browser could not read these files.') }
+  }
+
+  async function saveOutput(card: Card, path: string) {
+    try {
+      const file = new File([await outputFile(path)],fileName(path),{ type:/\.svg$/i.test(path) ? 'image/svg+xml' : /\.(png|jpe?g|gif|webp|avif)$/i.test(path) ? 'image/' + path.split('.').at(-1)!.toLowerCase().replace('jpg','jpeg') : '' })
+      const asset = file.type ? await read(file) : undefined
+      if (asset?.width) {
+        setProject(p => placeOutputs(p,card.id,[{ ...asset, path }],now()),'Show image')
+        const node = latest.current.cards.find(c => c.files?.[0]?.path === path && c.files[0].url === asset.url)
+        return node && show(node)
+      }
+      const link = Object.assign(document.createElement('a'),{ href:URL.createObjectURL(file), download:file.name })
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href),10_000)
+    } catch (e) { fail(e instanceof Error ? e.message : String(e)) }
   }
 
   const index = Math.max(0, matches?.findIndex(c => c.id === selected) ?? 0)
@@ -742,6 +784,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     const step = trail?.file.steps.find(s => s.id === card.id)
     if (step) select(card.id)
     setMenu(null)
+    if (card.terminal) return setModal({ terminal:card })
     setModal({ view: [card], fileIndex: step?.index ?? fileIndex })
   }, [trail, select])
   // One visit to an image is one undo step on the canvas.
@@ -784,12 +827,14 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         remember(step)
       } else update(card.id,to)
     },
+    output:(card,path) => void saveOutput(card,path),
   }
   // Tiles get one object that never changes, so only the nodes that changed render again.
   const api = useMemo<TileApi>(() => ({
     stop: c => handlersRef.current!.stop(c), retry: c => handlersRef.current!.retry(c), branch: c => handlersRef.current!.branch(c), context: c => handlersRef.current!.context(c),
     inspect: c => handlersRef.current!.inspect(c), expand: (c,i) => handlersRef.current!.expand(c,i), menu: (c,at) => handlersRef.current!.menu(c,at),
     edit: id => handlersRef.current!.edit(id), write: (c,text) => handlersRef.current!.write(c,text), resize: (c,to) => handlersRef.current!.resize(c,to),
+    output: (c,path) => handlersRef.current!.output(c,path),
   }),[])
   const detach = useCallback((draft: string, id: string) => editor.current.detach?.({ id:draft, title:id } as Card),[])
   editor.current.detach = ({ id, title }) => { const draft = byId.get(id); if (draft) toggleContext(draft,title) }
@@ -862,6 +907,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       if ((e.key === 'Delete' || e.key === 'Backspace') && selection.length && !trail) { e.preventDefault(); remove(selection) }
       if (e.key === 'Enter' && current) { e.preventDefault(); inspect(current) }
       if (e.key === 'n' && !trail) { e.preventDefault(); addNote('') }
+      if (e.key === 't' && !trail) { e.preventDefault(); newTerminal() }
       if (e.key === 'f' && !trail) toggleFocus()
       if (e.key === '0') fitAll()
       if (e.key === '?') setModal('help')
@@ -913,7 +959,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     order={multi || selecting ? selection.indexOf(c.id) + 1 : 0}>
     {c.draft ? <Editor card={c} byId={byId} picking={editing === c && menu === 'agents'} spot={setSpot}
       activate={() => { if (selected !== c.id || multi) select(c.id) }} closer={() => { if (detailLevel(camera.goal().zoom) !== 'full') bring([c]) }} update={changes => update(c.id, changes)} preview={preview}
-      toggle={id => toggleContext(c, id)} context={() => { select(c.id); setModal('context') }} upload={() => { select(c.id); picker.current?.click() }} tree={() => { select(c.id); toggle('tree') }}
+      toggle={id => toggleContext(c, id)} context={() => { select(c.id); setModal('context') }} upload={() => { select(c.id); picker.current?.click() }} tree={() => { select(c.id); openSource() }}
       pick={() => { select(c.id); toggle('agents') }} send={() => send(c)} discard={() => discard(c)}/> : null}
   </Tile>)
 
@@ -927,11 +973,12 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     { id:'prompt', label:current && !current.draft ? 'New prompt from selection' : 'New prompt', icon:<Plus/>, keys:'/', keywords:'ask agent branch', run:newPrompt },
     { id:'note', label:'New note', icon:<StickyNote/>, keys:'N', keywords:'markdown text sticky', run:() => addNote('') },
     { id:'image', label:'Add images or files', icon:<Image/>, keywords:'upload attach picture', run:() => picker.current?.click() },
+    { id:'terminal', label:'New terminal', icon:<SquareTerminal/>, keys:'T', keywords:'shell command line console', run:() => newTerminal() },
     { id:'fit', label:'Fit canvas', icon:<Maximize/>, keys:'0', keywords:'zoom overview', run:fitAll },
     ...sessionCards.length > 1 && !trail ? [{ id:'tidy', label:'Tidy up the canvas', icon:<LayoutGrid/>, keywords:'arrange layout align clean', run:() => tidy(sessionCards.map(c => c.id)) }] : [],
     { id:'focus', label:focus ? 'Exit focus' : 'Focus on path', icon:<Focus/>, keys:'F', run:toggleFocus },
-    { id:'changes', label:'Review uncommitted changes', icon:<GitBranch/>, keywords:'git diff working tree', run:() => setSource({}) },
-    { id:'files', label:'Browse project files', icon:<FolderTree/>, run:() => setMenu('tree') },
+    { id:'changes', label:'Review uncommitted changes', icon:<GitBranch/>, keywords:'git diff working tree', run:() => setSource({git:true}) },
+    { id:'files', label:'Browse project files', icon:<FolderTree/>, run:() => openSource() },
     { id:'history', label:'File history', icon:<FileCode2/>, run:() => void files() },
     { id:'undo', label:'Undo' + (history.current.undo.length ? ': ' + history.current.undo.at(-1)!.label : ''), icon:<Undo2/>, keys:mod+'Z', run:() => travel('undo') },
     { id:'redo', label:'Redo', icon:<Redo2/>, keys:mod+'⇧Z', run:() => travel('redo') },
@@ -940,7 +987,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     { id:'help', label:'Canvas guide', icon:<CircleHelp/>, keys:'?', keywords:'help shortcuts', run:() => setModal('help') },
   ]
   const reading = modal && typeof modal === 'object' && 'view' in modal && modal.view.length === 1 ? byId.get(modal.view[0].id) ?? modal.view[0] : undefined
-  const before = reading && byId.get(reading.parents[0]), after = reading && cards.find(c => !c.draft && c.parents[0] === reading.id)
+  const before = reading && byId.get(reading.parents[0]), after = reading && cards.find(c => !c.draft && !c.files && c.parents[0] === reading.id)
   const read1 = (card?: Card) => { if (card) { setModal({ view:[card] }); if (shown.includes(card)) select(card.id) } }
   return <OpenFile.Provider value={openSource}><DiffContext.Provider value={diffActions}><main className={trail ? 'tracing' : ''}
     onPointerDownCapture={e => { if (!(e.target as Element).closest('.popup,.modelPicker,.trigger,[data-menu]')) setMenu(null) }}
@@ -950,9 +997,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       e.preventDefault()
       dragOver(false)
       const target = byId.get((e.target as HTMLElement).closest('article')?.dataset.card ?? '')
-      const path = e.dataTransfer.getData('application/x-maiar-file')
-      if (path) attachProject([path],target ?? editing)
-      else importFiles(Array.from(e.dataTransfer.files), { x: e.clientX, y: e.clientY }, target)
+      importFiles(Array.from(e.dataTransfer.files), { x: e.clientX, y: e.clientY }, target)
     }}>
     <div {...handlers} ref={area}
       onContextMenu={e => { if (!(e.target as Element).closest('article,button,textarea,[data-group]')) { e.preventDefault(); setMenu({ canvas:{ x:e.clientX, y:e.clientY } }) } }}
@@ -1010,8 +1055,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       <button className="primary" onClick={newPrompt}><Plus size={16}/>New prompt<kbd>/</kbd></button>
     </div>}
     <div className="options panel row">
-      <button className={'trigger' + (menu === 'tree' ? ' active' : '')} title="Project files" onClick={() => toggle('tree')}><FolderTree/><span>Files</span></button>
-      <GitStatus open={() => setSource({})}/>
+      <button title="Project files" onClick={() => openSource()}><FolderTree/><span>Files</span></button>
+      <GitStatus open={() => setSource({git:true})}/>
       <button title="File history" className={trail ? 'active' : ''} onClick={() => files()}><FileCode2/><span>History</span></button><i/>
       <button title={'Search and actions (' + mod + 'K)'} onClick={() => setFinding(true)}><Search/></button>
       <button title={focus ? 'Exit focus (F)' : 'Focus on path (F)'} aria-pressed={focus} disabled={!shown.length || !!trail} onClick={toggleFocus}><Focus/></button>
@@ -1019,8 +1064,6 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       <button title="Canvas guide (?)" onClick={() => setModal('help')}><CircleHelp/></button>
       {menu === 'settings' && <SettingsMenu fail={fail}/>}
     </div>
-    {menu === 'tree' && <ProjectFiles open={openSource} attached={editing ? projectPaths(editing,byId) : []} editing={!!editing}
-      attach={paths => attachProject(paths,current ?? promptRoot)} close={() => setMenu(null)}/>}
     <ZoomControls camera={camera} fitAll={fitAll}/>
     {!!layout.length && <MapView cards={layout} selected={selected} camera={camera}/>}
     <input hidden type="file" multiple ref={picker} onChange={e => { importFiles(Array.from(e.target.files ?? []), undefined, editing); e.target.value = '' }}/>
@@ -1044,6 +1087,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
           onClick={() => { select(''); setSelecting(!selecting && !multi) }}><SquareDashedMousePointer size={18}/></button>
         <button title="Add images or files, or paste them" aria-label="Add images or files" onClick={() => picker.current?.click()}><Image size={17}/></button>
         <button title="New note (N)" onClick={() => addNote('')}><StickyNote size={16}/>Note</button>
+        <button title="New terminal (T)" aria-label="New terminal" onClick={() => newTerminal()}><SquareTerminal size={17}/></button>
         <button className="create" title="New prompt (/)" onClick={newPrompt}><Plus size={18}/>New prompt<kbd>/</kbd></button>
         {!!drafts.length && <button className="trigger" title="Unsent prompts" onClick={() => toggle('drafts')}><Pencil size={15}/>{drafts.length}<ChevronDown size={14}/></button>}
         {menu === 'drafts' && <div className="popup draftList">
@@ -1055,6 +1099,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
     {menu && typeof menu === 'object' && 'canvas' in menu && <Popup at={menu.canvas}>
       <button onClick={() => { const at = toWorld(menu.canvas); branch(undefined,[],undefined,undefined,{ x:at.x, y:at.y }) }}><Plus/>New prompt here</button>
       <button onClick={() => { setMenu(null); addNote('',toWorld(menu.canvas)) }}><StickyNote/>New note here<kbd className="end">N</kbd></button>
+      <button onClick={() => { setMenu(null); newTerminal(toWorld(menu.canvas)) }}><SquareTerminal/>New terminal here<kbd className="end">T</kbd></button>
       <button onClick={() => { setMenu(null); picker.current?.click() }}><Image/>Add images or files</button><hr/>
       <button disabled={!history.current.undo.length} onClick={() => travel('undo')}><Undo2/>Undo<kbd className="end">{mod}Z</kbd></button>
       <button onClick={() => { setMenu(null); fitAll() }}><Maximize/>Fit canvas<kbd className="end">0</kbd></button>
@@ -1075,14 +1120,14 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       <button onClick={() => { setMenu(null); if (editing) toggleContext(editing, action.id); else branch(current?.id === action.id ? action : current ?? promptRoot, current?.id === action.id ? [] : [action.id]) }}>
         <Paperclip/>{editing ? flow?.inputs.has(action.id) || flow?.thread.has(action.id) && contextIds(editing).includes(action.id) ? 'Remove from context' : 'Add to context' : 'Attach to prompt'}</button>
       <hr/>
-      {!!action.text && !action.files && <button onClick={() => { setMenu(null); void navigator.clipboard.writeText(action.text).then(() => setToast({ text:'Copied' }),() => fail('Clipboard access was blocked.')) }}><Copy/>Copy text</button>}
+      {!!action.text && !action.files && <button onClick={() => { setMenu(null); void navigator.clipboard.writeText(upToDate().get(action.id)!.text).then(() => setToast({ text:'Copied' }),() => fail('Clipboard access was blocked.')) }}><Copy/>Copy text</button>}
       <button onClick={() => { setMenu(null); setModal({rename:action}) }}><Pencil/>Rename</button>
       <button onClick={() => { select(action.id); setFocus(true); setMenu(null) }}><Focus/>Focus path</button>
       <button onClick={() => setModal({ session: action.id })}><Layers/>Start session here</button>
       <hr/>{actionTargets && <button className="danger" onClick={() => remove(actionTargets)}>
         <Trash2/>{actionTargets.length > 1 ? 'Delete ' + actionTargets.length + ' nodes' : 'Delete'}<kbd className="end">⌫</kbd></button>}
     </Popup>}
-    {modal && <Dialog key={reading ? 'reader' : typeof modal === 'string' ? modal : Object.keys(modal)[0]} node={reading?.id}
+    {modal && <Dialog key={reading ? 'reader' : typeof modal === 'string' ? modal : Object.keys(modal)[0]} node={typeof modal === 'object' && 'terminal' in modal ? modal.terminal.id : reading?.id}
       className={reading ? 'reader ' + reading.kind + (picture(reading) ? ' image' : '') : typeof modal === 'object' && ('view' in modal || 'file' in modal) ? 'wide' : ''}
       labelledBy={typeof modal === 'object' && 'delete' in modal ? 'delete-heading' : undefined}
       onKeyDown={e => {
@@ -1098,6 +1143,7 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
         {downstream > 0 && <p>This also deletes {downstream} downstream {downstream === 1 ? 'node' : 'nodes'}.</p>}
         {cards.some(c => !doomed.has(c.id) && c.refs?.some(id => doomed.has(id))) && <p>Links from other nodes to this context will be removed.</p>}
         {cards.some(c => doomed.has(c.id) && busy(c)) && <p>Deleting these nodes also stops their active runs.</p>}
+        {cards.some(c => doomed.has(c.id) && shell(c.id)?.job) && <p>This also ends what is running in the terminal.</p>}
         <div className="row">
           <button className="secondary" data-autofocus onClick={() => setModal(null)}>Cancel</button>
           <button className="primary end" onClick={() => removeNodes(deleteTargets,doomed)}>{deleteTargets.length > 1 ? 'Delete nodes' : 'Delete node'}</button>
@@ -1108,6 +1154,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
           setProject(p => ({...p,groups:p.groups?.filter(g => g.id !== modal.group?.id)}),'Ungroup')
           setModal(null)
         }}/>
+      : 'terminal' in modal ? <Suspense fallback={<div className="terminalWindow"/>}><TerminalView card={byId.get(modal.terminal.id) ?? modal.terminal} locate={() => locate(byId.get(modal.terminal.id)!)}
+        ask={selection => branch(byId.get(modal.terminal.id),[],undefined,selection)}/></Suspense>
       : 'rename' in modal ? <form onSubmit={e => {
         e.preventDefault()
         const title = String(new FormData(e.currentTarget).get('title')).trim()
@@ -1137,6 +1185,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
               <button title={after ? 'Next: ' + after.title : 'End of this branch'} disabled={!after} onClick={() => read1(after)}><ArrowRight size={16}/></button></span>}
           </div>
           <Content card={c} fileIndex={modal.fileIndex} trace={i => files(c,i)} mark={marks => mark(c,marks)}/>
+          <Commands card={c}/>
+          <Outputs card={c} save={path => void saveOutput(c,path)}/>
           {!!contextIds(c).length && c.kind === 'prompt' && <div className="sources"><small>Sent with this prompt</small>
             {contextIds(c).filter(id => byId.has(id)).map(id => c.excerpt?.node === id ?
               <div className="excerptPreview" key={id}><ExcerptChip part={c.excerpt}/><pre className="source">{c.excerpt.text}</pre></div> :
@@ -1149,7 +1199,8 @@ function App({ initial, storageFailed }: { initial: Project; storageFailed: bool
       </div>}
     </Dialog>}
     {source && <Dialog className="viewer" close={() => setSource(undefined)}>
-      <Suspense fallback={<div className="sourceViewer"/>}><SourceView key={source.path + ':' + source.line} {...source} choose={chooseLines}/></Suspense>
+      <Suspense fallback={<div className={source.git ? 'sourceViewer' : 'fileBrowser'}/>}><SourceView {...source} choose={chooseLines} editing={!!editing}
+        attached={editing ? projectPaths(editing,byId) : []} attach={paths => attachProject(paths,current ?? promptRoot)}/></Suspense>
     </Dialog>}
     {finding && <Palette cards={cards} groups={groups ?? []} commands={commands} files={projectFiles} preview={setSpot}
       openCard={c => locate(byId.get(c.id) ?? c)} openGroup={locateGroup} openFile={openSource} close={() => { setFinding(false); setSpot(undefined) }}/>}

@@ -58,7 +58,7 @@ export const Links = memo(function Links({ cards, path, lit, spot, camera, detac
   const weight = { '--normal':Math.max(1.7,1.5/zoom), '--active':Math.max(2.2,2.4/zoom), '--dash':Math.max(6,5.5/zoom), '--hit':18/zoom } as CSSProperties
   const tip = Math.max(1,.85/zoom)
   const from = hover && byId.get(hover.from.id), to = hover && byId.get(hover.to.id)
-  const middle = from && to && edgeGeometry(from,to,hover.ref).middle
+  const middle = from && to && edgeGeometry(from,to,hover.ref || !!to.files).middle
   return <>
     <svg className={'links' + (lit ? ' focused' : '')} width="1" height="1" style={weight}>
       {cards.map(to => [...new Set([...to.parents, ...to.refs ?? []])].map(id => {
@@ -68,7 +68,7 @@ export const Links = memo(function Links({ cards, path, lit, spot, camera, detac
         const excluded = !ref && !!to.omitParent
         const excerpt = !ref && !excluded && to.excerpt?.node === id
         const active = !excluded && !!(path ? path.has(id) && path.has(to.id) : lit?.has(to.id) && (ref || lit.has(id)))
-        const { x, y, endX, endY, turn, curve } = edgeGeometry(from,to,ref)
+        const { x, y, endX, endY, turn, curve } = edgeGeometry(from,to,ref || !!to.files)
         return <Edge key={id + to.id} from={from} to={to} refEdge={ref} hover={point} x={x} y={y} endX={endX} endY={endY} turn={turn} curve={curve}
           flow={to.run === 'Running'} tip={tip}
           kind={(ref ? 'reference' : excluded ? 'excluded' : excerpt ? 'excerptLink' : 'thread') +
@@ -78,7 +78,7 @@ export const Links = memo(function Links({ cards, path, lit, spot, camera, detac
     </svg>
     {middle && from && to && <div className={'edgeLabel' + (hover.ref ? ' context' : '')} style={{ translate:`${middle.x}px ${middle.y}px`, '--unscale':1/zoom } as CSSProperties}
       onPointerEnter={() => point(hover)} onPointerLeave={() => point()}>
-      <span>{hover.ref ? 'Context' : to.omitParent ? 'Branch only, not in context' : to.excerpt?.node === from.id ? 'Selected lines' : from.agent || from.kind !== 'prompt' ? 'Continues' : 'Reply'}</span>
+      <span>{hover.ref ? 'Context' : to.files ? 'Made by this run' : to.omitParent ? 'Branch only, not in context' : to.excerpt?.node === from.id ? 'Selected lines' : from.agent || from.kind !== 'prompt' ? 'Continues' : 'Reply'}</span>
       {hover.ref && <em>{from.title}</em>}
       {to.draft && !to.omitParent && <button title="Remove from context" onClick={() => { setHover(undefined); detach(to.id,from.id) }}><X size={13}/></button>}
     </div>}

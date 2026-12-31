@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Code2, File, Image, Layers, MessageSquare, Search, StickyNote, X } from 'lucide-react'
+import { Code2, File, Image, Layers, MessageSquare, Search, SquareTerminal, StickyNote, X } from 'lucide-react'
 import { Mark } from './cards.tsx'
 import { agentLabel, type Card, type Group } from './graph.ts'
 import { excerpt, fuzzyMatch, type Range } from './fuzzy.ts'
@@ -74,6 +74,7 @@ function CardIcon({ card }: { card: Card }) {
   if (card.kind === 'prompt') return <span className="pal-icon pal-icon-prompt"><MessageSquare size={15}/></span>
   if (card.kind === 'group') return <span className="pal-icon pal-icon-group"><Layers size={15}/></span>
   if (card.snippet) return <span className="pal-icon"><Code2 size={15}/></span>
+  if (card.terminal) return <span className="pal-icon"><SquareTerminal size={15}/></span>
   if (card.kind === 'resource') {
     const hasImage = card.files?.some(f => f.type.startsWith('image/'))
     return <span className="pal-icon">{hasImage ? <Image size={15}/> : <File size={15}/>}</span>

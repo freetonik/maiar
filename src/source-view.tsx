@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { escapeHtml, highlightLines, markMatchesInHtml, splitPath, type LineMatch } from './code.tsx'
+import { ProjectFiles } from './project-files.tsx'
 import { liveRequest } from './store.ts'
 import type { Card } from './graph.ts'
 
@@ -27,12 +28,46 @@ function Skeleton({ show }: { show: boolean }) {
   </div>
 }
 
-export default function SourceView({ path, line, choose }: {
-  path?: string; line?: number; choose: (range: Range, text: string, ask: boolean) => void
+type Choose = (range: Range, text: string, ask: boolean) => void
+type Loaded = { path?: string; line?: number; text?: string; error?: string }
+
+// Files opens where you left it.
+let last: string | undefined
+
+export default function Viewer({ git, path, line, choose, ...tree }: {
+  git?: boolean; path?: string; line?: number; choose: Choose; attached: string[]; editing: boolean; attach: (paths: string[]) => void
 }) {
-  const [text, setText] = useState<string>()
-  const [error, fail] = useState('')
-  const [showSkel, setShowSkel] = useState(false)
+  const [file, show] = useState<Loaded>({ path: path ?? last, line })
+  useEffect(() => { if (!git) last = file.path }, [git, file])
+  if (git) return <SourceView choose={choose}/>
+  return <div className="fileBrowser">
+    <ProjectFiles {...tree} current={file.path} open={path => show({ path })}/>
+    {file.path ? <SourceView {...file} choose={choose}/> : <div className="sourceViewer"><p className="noFile">Choose a file to read it here.</p></div>}
+  </div>
+}
+
+// The previous file stays until the next one is here, so switching does not flash.
+function SourceView({ path, line, choose }: { path?: string; line?: number; choose: Choose }) {
+  const [loaded, load] = useState<Loaded>()
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => setSlow(true), 150)
+    const done = (result: Loaded) => {
+      if (controller.signal.aborted) return
+      clearTimeout(timer)
+      setSlow(false)
+      load({ path, line, ...result })
+    }
+    liveRequest<string>(path ? '/source' : '/diff', { path }, controller.signal)
+      .then(text => done({ text }), e => done({ error: String(e) }))
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [path, line])
+  const view = loaded && !slow ? loaded : { path, line }
+  return <Source key={view.path + ':' + view.line} {...view} showSkel={slow} choose={choose}/>
+}
+
+function Source({ path, line, text, error, showSkel, choose }: Loaded & { showSkel: boolean; choose: Choose }) {
   const [anchor, select] = useState(line)
   const [end, extend] = useState(line)
   const [scrollTop, setScrollTop] = useState(0)
@@ -46,24 +81,6 @@ export default function SourceView({ path, line, choose }: {
   const findInput = useRef<HTMLInputElement>(null)
   const dragAnchor = useRef<number | null>(null)
   const selAnchor = useRef<number | null>(null)
-
-  useEffect(() => {
-    setText(undefined)
-    fail('')
-    setShowSkel(false)
-    select(line)
-    extend(line)
-    setFindOpen(false)
-    setFindQuery('')
-    setMatchIdx(0)
-    setScrollTop(0)
-    const controller = new AbortController()
-    const skelTimer = window.setTimeout(() => setShowSkel(true), 150)
-    liveRequest<string>(path ? '/source' : '/diff', { path }, controller.signal)
-      .then(data => { clearTimeout(skelTimer); setText(data) })
-      .catch(e => { clearTimeout(skelTimer); if (!controller.signal.aborted) fail(String(e)) })
-    return () => { clearTimeout(skelTimer); controller.abort() }
-  }, [path, line])
 
   const lines = useMemo(() => path && text !== undefined ? text.split('\n') : [], [path, text])
   const html = useMemo(() => path && text !== undefined ? highlightLines(text, path) : undefined, [path, text])

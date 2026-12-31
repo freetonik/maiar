@@ -16,10 +16,12 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 
 ## On the canvas
 
-- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. The node shows what the agent is doing while it runs, then how long it took and the tokens it used.
+- Press `/` for a prompt. Choose **Explore** for read-only access or **Edit** (default) to allow changes. With Claude, **Edit + run** also lets it run commands such as tests. The node shows what the agent is doing while it runs, then how long it took, the tokens it used and the commands it ran.
 - Press `N` for a note. Paste or drop text, images and files anywhere. Open an image to draw on it and point something out to the agent.
+- Images an agent makes appear under its reply, up to four per run. Other files it makes are listed on the node. Files in ignored folders show up only if the reply names them.
+- Press `T` for a terminal in the project folder. The node shows its latest output, and you can attach it to a prompt. Its shell runs until you delete the node or stop Maiar.
 - Blue links carry the conversation. Violet links carry extra context. Drag the violet link on a draft to any node to attach it, and check the chips for what the agent will receive.
-- Open **Files** or click a path in a reply. Select lines to ask a question or pin a snippet.
+- Open **Files** or click a path in a reply to browse the project tree next to one file. Select lines to ask a question or pin a snippet.
 - Continue from a reply or branch from an earlier node. Shift-select nodes to move, group, or arrange them.
 - Click the Git branch to review all changes.
 
@@ -30,6 +32,12 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Maiar rejects `localhost`. Keep t
 ## Configuration and storage
 
 Copy [`.env.example`](.env.example) to `.env.local` for optional settings. Pass `--port 4180` after `npm run live --` to override `MAIAR_PORT`.
+
+Codex always runs commands in its own sandbox. Claude runs them only in **Edit + run**, inside [Claude Code’s sandbox](https://code.claude.com/docs/en/sandboxing), and the run fails if that can’t start. Linux needs `bubblewrap` and `socat`; macOS needs nothing extra. In Edit + run, commands:
+
+- can write in the project, except its `.git` folder, and in a few temporary folders. They can delete uncommitted work.
+- have no network, so install dependencies yourself first. On macOS they can’t open local ports either, so tests that start a server fail.
+- can read most of your files and Maiar’s environment variables. Whatever they print goes to Claude.
 
 For [Antigravity](https://antigravity.google/docs/cli/headless/), install `agy` on your PATH and sign in. Maiar loads `agy models` at startup. Explore uses plan mode and denies writes, commands, MCP, browser execution and downloads. Edit uses accept-edits mode. It can’t receive images from Maiar.
 
@@ -44,6 +52,8 @@ Pi handles credentials and model connections. Check the provider before sending 
 Pi can read and search files in Explore mode. Edit adds file editing and writing. Shell commands, extensions and MCP are disabled. Pi has no filesystem sandbox. Use trusted projects only.
 
 Canvases live in browser storage per port and project path. CLIs keep separate session histories on disk. Switching agents shares branch text with the new provider. Agents may also send file contents, including ignored files.
+
+Terminals run as you, with no sandbox. Maiar listens only on this computer and refuses other websites, but other programs and users on it could connect.
 
 ## Development
 

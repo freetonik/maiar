@@ -16,6 +16,12 @@ export async function liveRequest<T>(path: string, data = {}, signal?: AbortSign
   return response.json()
 }
 
+export async function outputFile(path: string) {
+  const response = await fetch('/output',{ method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ project:workspace.cwd, path }) })
+  if (!response.ok) throw new Error(await response.text() || 'Maiar could not read this file.')
+  return response.blob()
+}
+
 export const projectFiles = () => liveRequest<string[]>('/files')
 
 const key = 'live:' + workspace?.cwd

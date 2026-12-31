@@ -1,4 +1,5 @@
 import type { Asset } from './graph.ts'
+import { fileName, type Output } from './outputs.ts'
 
 function decode(url: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
@@ -32,6 +33,18 @@ export async function measured(file: Asset): Promise<Asset> {
   const width = image.naturalWidth || 640, height = image.naturalHeight || 480
   if (Math.max(width,height) <= 2600 || !/png|jpeg|webp/.test(file.type)) return { ...file, width, height }
   return { ...file, ...draw(image,width,height,2600,file.type) }
+}
+
+type Made = Output & { type?: string; data?: string }
+// What a run made. The browser decides what is a picture. The rest is listed by name.
+export async function sortOutputs(made: Made[] = []) {
+  const images: Asset[] = [], others: Output[] = []
+  for (const { path, size, type, data } of made) {
+    const image = data ? await measured({ name:fileName(path), path, type:type!, url:`data:${type};base64,${data}` }) : undefined
+    if (image?.width) images.push(image)
+    else others.push({ path, size })
+  }
+  return { images, others }
 }
 
 const accepted = /^image\/(png|jpeg|webp|gif)$/

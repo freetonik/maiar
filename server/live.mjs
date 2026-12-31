@@ -8,6 +8,7 @@ import { build } from 'vite'
 import { modelCatalog, wireAgentShutdown } from './agents.mjs'
 import { liveOptions } from './live-options.mjs'
 import { createLiveHandler } from './live-server.mjs'
+import { createTerminals } from './terminals.mjs'
 
 const fail = message => { process.stderr.write(message + '\n'); process.exit(1) }
 
@@ -31,6 +32,9 @@ const bundle = await build({
 const assets = new Map(bundle.output.map(file => ['/' + file.fileName, file.type === 'chunk' ? file.code : file.source]))
 assets.set('/maiar.svg', readFileSync(new URL('../public/maiar.svg', import.meta.url)))
 const server = createServer(createLiveHandler({cwd,port,assets,catalog}))
+const terminals = createTerminals({cwd,port})
+server.on('upgrade',terminals.upgrade)
+process.once('exit',terminals.stop)
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') fail(`Port ${port} is already in use. Choose another port with --port or MAIAR_PORT.`)
   fail(e.message)

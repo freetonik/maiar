@@ -8,6 +8,7 @@ import process from 'node:process'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { promisify } from 'node:util'
 import { activityReader } from './agent-activity.mjs'
+import { claudeShell, commandReader } from './agent-shell.mjs'
 import { usageReader } from './agent-usage.mjs'
 import { withImages } from './agent-images.mjs'
 import { antigravityArgs, antigravityModels } from './antigravity.mjs'
@@ -44,8 +45,8 @@ process.once('exit',() => { for (const run of active) run.kill() })
 const commands = {
   Antigravity: antigravityArgs,
   Codex: explore => ['codex', 'exec', '--json', '--ignore-user-config', '--sandbox', explore ? 'read-only' : 'workspace-write', '--color', 'never'],
-  Claude: explore => ['claude', '--print', '--restricted', '--strict-mcp-config',
-    '--permission-mode', explore ? 'dontAsk' : 'acceptEdits', '--permission-prompts', 'none', '--tools', explore ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write', '--verbose', '--output-format', 'stream-json'],
+  Claude: (explore,shell) => ['claude', '--print', '--restricted', '--strict-mcp-config',
+    '--permission-mode', explore ? 'dontAsk' : 'acceptEdits', '--permission-prompts', 'none', '--tools', explore ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write' + (shell ? ',Bash' : ''), '--verbose', '--output-format', 'stream-json'],
 }
 
 export async function modelCatalog() {
@@ -131,7 +132,7 @@ async function runTurn(options) {
   return execute({...options, resume:undefined, prompt:input})
 }
 
-async function execute({agent,prompt,explore,resume,cwd,signal,onActivity,attachments = [],env = process.env,catalog,requested = {}}) {
+async function execute({agent,prompt,explore,shell,resume,cwd,signal,onActivity,attachments = [],env = process.env,catalog,requested = {}}) {
   if (signal?.aborted) throw new Error('Stopped')
   if (shuttingDown) throw new Error('Stopped')
   if (typeof agent !== 'string' || (agent !== 'Local' && !Object.hasOwn(commands,agent))) throw new Error('Unknown agent')
@@ -148,7 +149,14 @@ async function execute({agent,prompt,explore,resume,cwd,signal,onActivity,attach
   }
   if (model && !choice) throw new Error('Unavailable model for ' + agent + '. Choose another model.')
   const codex = agent === 'Codex'
-  const [bin,...args] = commands[agent](explore)
+  // Only Claude needs this. Codex always has its sandboxed shell, and the others have no sandbox.
+  const canRun = agent === 'Claude' && shell === true && !explore
+  const [bin,...args] = commands[agent](explore,canRun)
+  if (canRun) {
+    const added = await claudeShell(cwd,env)
+    args.push(...added.args)
+    env = added.env
+  }
   if (codex && explore) args.push('-c','approval_policy="never"')
   if (model) args.push('--model',model)
   if (effort) {
@@ -180,10 +188,10 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
   if (shuttingDown) throw new Error('Stopped')
   const codex = agent === 'Codex'
   const reportActivity = typeof onActivity === 'function' ? activityReader(agent,cwd,onActivity) : undefined
-  const usage = usageReader(agent)
+  const usage = usageReader(agent), commands = commandReader(agent,cwd)
   return new Promise((resolve,fail) => {
-    // A failed run spent tokens too.
-    const reject = error => fail(Object.assign(error,{usage:usage.total()}))
+    // A failed run spent tokens and ran commands too.
+    const reject = error => fail(Object.assign(error,{usage:usage.total(),commands:commands.list()}))
     const child = spawn(bin,args,{cwd,env,detached:true})
     let output = '', diagnostic = '', actualModel, failure
     let cliSession, started = false
@@ -193,6 +201,7 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
       try { event = JSON.parse(line) } catch { failure = 'Invalid ' + agent + ' output.'; return }
       reportActivity?.(event)
       usage.read(event)
+      commands.read(event)
       if (agent === 'Antigravity') {
         if (event?.event === 'init') actualModel = event.init?.model
         else if (event?.event === 'step_update') started = true
@@ -267,7 +276,7 @@ function runProcess({bin,args,env,agent,input,resume,cwd,signal,onActivity}) {
       }
       else if (failure) reject(new Error(failure))
       else if (closeCode !== 0 || !output.trim()) reject(new Error(diagnostic.trim() || output.trim() || agent + ' returned no response.'))
-      else resolve({answer:output.trim(),actualModel,usage:usage.total(),
+      else resolve({answer:output.trim(),actualModel,usage:usage.total(),commands:commands.list(),
         cliSession:sessionId.test(cliSession) ? cliSession : undefined})
     }
     function stop() {

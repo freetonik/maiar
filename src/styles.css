@@ -219,6 +219,10 @@ article.selected .preview, article.selected .snippetView { user-select: text; cu
 .openDiff :is(.plus,.minus) { flex-shrink: 0; margin: 0 }
 .foot .openDiff:first-child { margin-left: 0 }
 .runStats { color: var(--text-3); font-size: 12px; letter-spacing: -.1px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.ranCommands { font-size: 12px; padding: 5px 7px; gap: 4px; color: var(--text-3); flex-shrink: 0; font-variant-numeric: tabular-nums }
+.ranCommands:hover { background: var(--surface-2); color: var(--text) }
+.ranCommands[data-failed=true] svg { color: var(--red) }
+.openDiff + .ranCommands { margin-left: -4px }
 .foot .runStats { margin-left: auto; padding-right: 2px; flex-shrink: 0 }
 .foot .runStats:first-child { margin-left: 0 }
 /* Leave room for Try again. */
@@ -761,15 +765,7 @@ article.note p { -webkit-line-clamp: 3 }
 
 
 /* Project files */
-.projectTree { top: 78px; right: 24px; width: min(335px,94vw); max-height: calc(100dvh - 100px); padding: 14px }
-.projectTree .row { margin-bottom: 8px; padding-left: 4px }
-.projectTree .end { width: auto; padding: 6px }
-.projectTree input[type=search] { padding: 9px; font-size: 13px }
-.treeRows { max-height: 45dvh }
 .treeRows input[type=checkbox] { width: 14px; height: 14px; cursor: pointer; accent-color: var(--blue) }
-.projectTree small { padding: 12px 4px; line-height: 1.45; color: var(--text-2) }
-.projectTree .primary { color: white; justify-content: center }
-.projectTree .primary:disabled { background: var(--surface-3); color: var(--text-2) }
 .sourceViewer { width: min(1060px, calc(94vw - 54px)) }
 .sourceViewer h2 { overflow-wrap: anywhere; padding-right: 36px; letter-spacing: -.5px }
 .sourceScroll { user-select: text; overflow: auto; max-height: 64dvh; font: 13px/21px var(--mono); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; white-space: pre; tab-size: 4; padding-block: 10px }
@@ -883,14 +879,14 @@ article.note p { -webkit-line-clamp: 3 }
   .below, .context { left: 10px; top: 59px }
   .settings { right: 0 }
   .dock { bottom: 12px }
-  .planning button { padding: 9px }
+  .planning button { padding: 9px 7px }
+  .planning .create { padding-inline: 10px }
   .window { padding: 18px }
   .messageTitle { flex-wrap: wrap; gap: 8px }
   .read .meta:has(> .runStats) { flex-wrap: wrap; height: auto }
   .read .meta > .runStats { order: 1; flex-basis: 100%; white-space: normal }
   .messageMode { margin-left: 0 }
   .compare section { width: 80vw !important }
-  .projectTree { top: 60px; right: 10px }
   .fileBar strong { display: none }
   .fileBar { bottom: 11px }
   .fileComparison .diffNav { flex-wrap: wrap }

@@ -7,7 +7,7 @@ export type AgentName = 'Codex' | 'Claude' | 'Antigravity' | 'Local'
 export const agentLabel = (agent: string) => agent === 'Local' ? 'Pi' : agent
 export type Point = { x: number; y: number }
 export type Camera = Point & { zoom: number }
-export type Asset = { name: string; url: string; type: string; width?: number; height?: number; marks?: string }
+export type Asset = { name: string; url: string; type: string; width?: number; height?: number; marks?: string; path?: string }
 export const tints = ['yellow','green','blue','violet','rose'] as const
 export type Tint = typeof tints[number]
 export type ModelSettings = { model?: string; effort?: string }
@@ -22,6 +22,8 @@ export type Card = Point & {
   run?: 'Queued' | 'Running' | 'Complete' | 'Failed' | 'Stopped'
   changes?: LiveDiff[]
   sharedChanges?: boolean
+  outputs?: { path: string; size: number }[]
+  commands?: { text: string; failed?: boolean }[]
   draft?: AgentName[]
   width?: number
   height?: number
@@ -31,12 +33,14 @@ export type Card = Point & {
   actualModel?: string
   cliSession?: string
   explore?: boolean
+  shell?: boolean
   startedAt?: number
   took?: number
   usage?: Usage
   sessionUsage?: Usage
   customTitle?: boolean
   snippet?: {path:string; start:number; end:number; diffLabel?:string}
+  terminal?: boolean
   omitParent?: boolean
   files?: Asset[]
   paths?: string[]
@@ -73,7 +77,7 @@ export function picture(card: Card) {
   return file?.width && file.height && file.type.startsWith('image/') ? file : undefined
 }
 
-export const written = (card: Card) => card.kind === 'note' && !card.agent && !card.snippet
+export const written = (card: Card) => card.kind === 'note' && !card.agent && !card.snippet && !card.terminal
 export const resizable = (card: Card) => card.kind === 'note' || !!picture(card)
 
 // Resize from the bottom right corner. Images keep their proportions.
@@ -271,11 +275,11 @@ export function turn(cards: Card[], position: Point | Card, text: string, refs: 
     time: now(), parents: draft?.parents ?? (parent ? [parent.id] : []),
     x: position.x, y: position.y, session: draft?.session, omitParent: draft?.omitParent,
     excerpt: draft?.omitParent ? undefined : draft?.excerpt,
-    settings: draft?.settings, explore:draft?.explore,
+    settings: draft?.settings, explore:draft?.explore, shell:draft?.shell,
   }
   const results: Card[] = models.map(agent => ({
     id: uid(), kind: 'note', parents: [prompt.id], agent, run: 'Queued', session: prompt.session,
-    requested: prompt.settings?.[agent] ?? {}, explore:prompt.explore,
+    requested: prompt.settings?.[agent] ?? {}, explore:prompt.explore, shell:agent === 'Claude' ? prompt.shell : undefined,
     x: prompt.x + size(prompt).w + 100, y: prompt.y, time: now(), title: text.split('\n')[0], text: 'Waiting for the checkout…',
   }))
   const height = results.reduce((sum,c) => sum + size(c).h + 54, -54)

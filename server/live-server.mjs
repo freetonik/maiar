@@ -4,9 +4,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { allowed, runAgent, subscription } from './agents.mjs'
 import { encodedImageLimit, imageDataLength, imageTotalError, oversizedImageBody, validateImages } from './agent-images.mjs'
 import { snapshot, changes, projectFiles, readProjectFile, gitStatus, workingDiff } from './checkout.mjs'
+import { outputs, readOutput } from './outputs.mjs'
 
 const types = { '.js':'text/javascript', '.css':'text/css', '.html':'text/html', '.woff2':'font/woff2', '.svg':'image/svg+xml' }
-const endpoints = new Set(['/agent','/files','/stop','/source','/status','/diff'])
+const endpoints = new Set(['/agent','/files','/stop','/source','/status','/diff','/output'])
 const contextLimit = 256000
 const contextError = 'Prompt and context exceed 256,000 characters.'
 const ndjson = 'application/x-ndjson'
@@ -57,28 +58,33 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
     try { return await runInCheckout(request,entry,onActivity) }
     finally { active.delete(entry) }
   }
-  async function runInCheckout({agent,prompt,explore,requested,history,resume,images},entry,onActivity) {
+  async function runInCheckout({agent,prompt,explore,shell,requested,history,resume,images},entry,onActivity) {
     const { signal } = entry.abort
     try { await agents.subscription(agent,undefined,signal) }
     catch (e) { return entry.stopped ? {stopped:true} : {error:e.message} }
     signal.throwIfAborted()
-    let start, reply, error, files, usage
+    let start, reply, error, files, usage, commands, made
     const warnings = []
     try { start = await snapshot(cwd) }
     catch (e) { warnings.push('Cannot record the starting checkout. ' + e.message) }
     signal.throwIfAborted()
-    try { reply = await agents.runAgent({agent,prompt,explore,history,resume,cwd,signal,catalog,requested,images,onActivity}) }
-    catch (e) { error = e.message; usage = e.usage }
+    const since = Date.now()
+    try { reply = await agents.runAgent({agent,prompt,explore,shell,history,resume,cwd,signal,catalog,requested,images,onActivity}) }
+    catch (e) { error = e.message; usage = e.usage; commands = e.commands }
     const stopped = entry.stopped && !reply
     if (start && (!signal.aborted || entry.stopped) && !entry.disconnected) {
       try { files = await changes(cwd,start) }
       catch (e) { warnings.push('Cannot show changes. ' + e.message) }
+      if (files && !explore) {
+        try { made = await outputs(cwd,files,reply?.answer,since) }
+        catch (e) { warnings.push('Cannot show the files this run made. ' + e.message) }
+      }
     }
     // An Explore run cannot edit. Anything that changed meanwhile came from another agent.
     if (entry.shared && explore) files = []
     const shared = entry.shared && files?.length ? true : undefined
-    if (stopped) return {stopped:true,usage,shared,warning:warnings.join('\n') || undefined,files}
-    return { usage,...reply,error,shared,warning:warnings.join('\n') || undefined,files }
+    if (stopped) return {stopped:true,usage,commands,shared,outputs:made,warning:warnings.join('\n') || undefined,files}
+    return { usage,commands,...reply,error,shared,outputs:made,warning:warnings.join('\n') || undefined,files }
   }
 
   return async (req,res) => {
@@ -131,6 +137,10 @@ export function createLiveHandler({ cwd,port,assets,catalog,agents = {subscripti
       const { project,node,prompt } = request
       if (project !== cwd) return res.writeHead(409).end('The project changed. Reload before sending.')
       if (path === '/source') return json(await readProjectFile(cwd,request.path))
+      if (path === '/output') {
+        const bytes = await readOutput(cwd,request.path)
+        return res.writeHead(200,{'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'}).end(bytes)
+      }
       if (path === '/status') return json(await gitStatus(cwd))
       if (path === '/diff') return json(await workingDiff(cwd))
       if (path === '/files') return json(await projectFiles(cwd))

@@ -23,3 +23,5 @@ export function duration(ms: number) {
   if (s < 60) return s + 's'
   return m < 60 ? m + 'm' + (s%60 ? ' ' + s%60 + 's' : '') : Math.floor(m/60) + 'h' + (m%60 ? ' ' + m%60 + 'm' : '')
 }
+
+export const bytes = (n: number) => n < 1024 ? n + ' B' : n < 1024**2 ? Math.round(n/1024) + ' KB' : (n/1024**2).toFixed(1) + ' MB'

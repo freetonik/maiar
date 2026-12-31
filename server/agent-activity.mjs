@@ -1,7 +1,7 @@
 import { sep } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
-function commandLabel(value) {
+export function commandLabel(value) {
   if (typeof value !== 'string') return 'Run command'
   let command = value.trim()
   const wrapped = command.match(/^(?:\S*\/)?(?:bash|sh|zsh)\s+-[cl]+\s+(['"])([\s\S]*)\1$/)

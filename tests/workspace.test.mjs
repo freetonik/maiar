@@ -60,6 +60,15 @@ test('arranging selection preserves groups and leaves unselected cards in place'
   assert.equal(result[3],cards[3])
 })
 
+test('only Claude replies may run commands, and allowing it keeps the session', () => {
+  const parent = {...cards[1],agent:'Claude',cliSession:'session',explore:false}
+  const draft = {...cards[0],id:'draft',parents:[parent.id],explore:false,shell:true,draft:['Claude','Codex']}
+  const [prompt,claude,codex] = turn([],draft,'Test it',[],draft.draft)
+  assert.ok(prompt.shell && claude.shell)
+  assert.ok(!codex.shell)
+  assert.equal(conversation(draft,new Map([[parent.id,parent]])).cliSession,'session')
+})
+
 test('Explore survives sends and retries and a permission change prevents native resume', () => {
   const parent = {...cards[1],agent:'Codex',cliSession:'session',explore:false}
   const draft = {...cards[0],id:'draft',parents:[parent.id],explore:true,draft:['Codex']}

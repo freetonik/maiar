@@ -1,7 +1,7 @@
 import { busy, connected, type Card, type Project } from './graph.ts'
 
 // Runs report into the graph at any time. Undo never rewinds what an agent did.
-const runtime = new Set(['id','run','startedAt','took','usage','sessionUsage','actualModel','cliSession','changes','sharedChanges','time'])
+const runtime = new Set(['id','run','startedAt','took','usage','sessionUsage','actualModel','cliSession','changes','sharedChanges','outputs','commands','time'])
 type Before<T> = { present: false } | { present: true; fields: Partial<T> } | { present: true; removed: T; after?: string }
 type Changes<T> = Map<string, Before<T>>
 export type Step = { label: string; cards: Changes<Card>; groups: Changes<NonNullable<Project['groups']>[number]>; sessions: Changes<Project['sessions'][number]> }
@@ -43,7 +43,7 @@ function restore<T extends { id: string }>(list: T[], step: Changes<T>) {
 
 export function record(label: string, before: Project, after: Project): Step | undefined {
   const step = { label,
-    cards:changes(before.cards,after.cards,(key,card) => runtime.has(key) || (key === 'text' && !!card.agent)),
+    cards:changes(before.cards,after.cards,(key,card) => runtime.has(key) || (key === 'text' && (!!card.agent || !!card.terminal))),
     groups:changes(before.groups ?? [],after.groups ?? []),
     sessions:changes(before.sessions,after.sessions) }
   return step.cards.size || step.groups.size || step.sessions.size ? step : undefined

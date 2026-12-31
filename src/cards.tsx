@@ -1,15 +1,17 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Brain, ChevronLeft, ChevronRight, Expand, FileCode2, FileText, GitBranch, Image, Layers, Link2, MoreHorizontal, Paperclip, Pencil, PenLine, Plus, Quote, RotateCcw, Square, StickyNote, Wrench, X } from 'lucide-react'
+import { Brain, ChevronLeft, ChevronRight, Expand, File, FileCode2, FileText, GitBranch, Image, Layers, Link2, MoreHorizontal, Paperclip, Pencil, PenLine, Plus, Quote, RotateCcw, Square, SquareTerminal, StickyNote, Wrench, X } from 'lucide-react'
 import { siClaude, siGooglegemini, siOpenai } from 'simple-icons'
 import { agentLabel, busy, contextIds, noteTitle, picture, resizable, resized, size, written, type Card, type Asset, type Point } from './graph.ts'
 import { ExcerptChip } from './diff-lines.tsx'
 import { Preview, Formatted } from './markdown.tsx'
 import { maxRuns, useActivity } from './activity.ts'
-import { duration, tokens } from './usage.ts'
+import { bytes, duration, tokens } from './usage.ts'
 import { Snippet } from './code.tsx'
 import { Drawing } from './draw.tsx'
 import { marksUrl } from './images.ts'
 import Transcript from './transcript.tsx'
+import { fileName } from './outputs.ts'
+import { useShell } from './terminals.ts'
 
 export function Mark({ agent }: { agent: NonNullable<Card['agent']> }) {
   // Monochrome Pi mark from https://pi.dev/
@@ -27,6 +29,7 @@ export function KindIcon({ card }: { card: Card }) {
   if (card.draft) return <Pencil/>
   if (card.kind === 'prompt') return <Quote/>
   if (card.snippet || card.paths) return <FileCode2/>
+  if (card.terminal) return <SquareTerminal/>
   if (picture(card)) return <Image/>
   return card.files ? <Paperclip/> : card.kind === 'group' ? <Layers/> : <StickyNote/>
 }
@@ -47,8 +50,9 @@ function RunTag({card}: {card: Card}) {
   return <span className="runTag" data-status={card.run}>{card.run}{card.run === 'Running' && <> <Elapsed since={card.startedAt}/></>}</span>
 }
 
+const isImage = (path: string) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path)
 const kindName = (card: Card) => card.agent ? agentLabel(card.agent) : card.kind === 'prompt' ? 'You' :
-  card.paths ? 'Project files' : picture(card) ? 'Image' : card.files ? 'Local files' : card.snippet ? 'Snippet' : 'Note'
+  card.paths ? 'Project files' : picture(card) ? 'Image' : card.files ? 'Local files' : card.snippet ? 'Snippet' : card.terminal ? 'Terminal' : 'Note'
 
 function modelName({ actualModel, requested }: Card) {
   return actualModel || requested?.model
@@ -120,7 +124,42 @@ function DiffButton({ card, expand }: { card: Card; expand: (fileIndex?: number)
   const files = card.changes.length
   return <button className="openDiff" title={'Review changes in ' + files + (files === 1 ? ' file' : ' files') + (card.sharedChanges ? '\nSome may come from another agent that was running too' : '')} onClick={() => expand(0)}>
     <span className="diffLabel">{files === 1 ? card.changes[0].path.split('/').at(-1) : files + ' files'}</span>
-    <span className="plus">+{added}</span><span className="minus">−{removed}</span></button>
+    {(added > 0 || removed > 0) && <><span className="plus">+{added}</span><span className="minus">−{removed}</span></>}</button>
+}
+
+// Files a run made that cannot be shown as a picture or a diff.
+export function Outputs({ card, save, max = 100 }: { card: Card; save: (path: string) => void; max?: number }) {
+  const files = card.outputs
+  if (!files?.length) return null
+  return <div className="outputs row">
+    {files.slice(0,max).map(f => <button key={f.path} title={f.path + ' · ' + bytes(f.size) + '\n' + (isImage(f.path) ? 'Put it on the canvas' : 'Save a copy')} onClick={() => save(f.path)}>
+      {isImage(f.path) ? <Image/> : <File/>}<span>{fileName(f.path)}</span></button>)}
+    {files.length > max && <small title={files.slice(max).map(f => f.path).join('\n')}>+{files.length-max} more</small>}
+  </div>
+}
+
+const ranText = (list: NonNullable<Card['commands']>) => {
+  const failed = list.filter(c => c.failed).length
+  return list.length + (list.length === 1 ? ' command' : ' commands') + (failed ? ' · ' + failed + ' failed' : '')
+}
+
+// What a run did in the shell. A pipe can hide a failure, so nothing here claims that a command passed.
+export function Commands({ card }: { card: Card }) {
+  const list = card.commands
+  if (!list?.length) return null
+  return <details className="commands"><summary><SquareTerminal size={14}/>Ran {ranText(list)}</summary>
+    <ol>{list.map((c,i) => <li key={i} data-failed={!!c.failed}><code>{c.text}</code>{c.failed && <small>failed</small>}</li>)}</ol></details>
+}
+
+function TerminalFace({ card }: { card: Card }) {
+  const live = useShell(card.id)
+  const text = live?.text ?? card.text
+  const lines = Math.max(1,Math.floor((size(card).h-58)/17))
+  return <pre className="terminalText" data-alive={!!live?.alive}>{text.split('\n').slice(-lines).join('\n') || (live?.alive ? '' : 'Open this node to start a shell.')}</pre>
+}
+function TerminalStatus({ card }: { card: Card }) {
+  const live = useShell(card.id)
+  return <span className={'modelName' + (live?.job ? ' job' : '')}>{live?.job ?? (live?.alive ? 'Ready' : 'Not running')}</span>
 }
 
 // The body of a node in the reader.
@@ -136,7 +175,7 @@ export function Content({ card, fileIndex, trace, mark }: { card: Card; fileInde
   return <Transcript card={card} diff={!!card.changes?.length} fileIndex={fileIndex} trace={trace}/>
 }
 
-function Face({ card, expand }: { card: Card; expand: (fileIndex?: number) => void }) {
+function Face({ card, expand, save }: { card: Card; expand: (fileIndex?: number) => void; save: (path: string) => void }) {
   const { files, text, title } = card
   const { w, h } = size(card)
   const length = Math.round(w*h/55)
@@ -157,10 +196,13 @@ function Face({ card, expand }: { card: Card; expand: (fileIndex?: number) => vo
   return <>
     {card.customTitle && <strong className="cardTitle">{title}</strong>}
     <Preview text={text} length={length}/>
-    {(card.excerpt || !!inputs || !!card.changes?.length || !!card.took || !!card.usage) && <div className="foot row">
+    <Outputs card={card} save={save} max={2}/>
+    {(card.excerpt || !!inputs || !!card.changes?.length || !!card.took || !!card.usage || !!card.commands?.length) && <div className="foot row">
       {card.excerpt ? <ExcerptChip part={card.excerpt}/> : !!inputs && <button className="attachment" title="Show what this prompt included" onClick={() => expand()}>
         <Link2 size={14}/>{contextIds(card).length} in context</button>}
       <DiffButton card={card} expand={expand}/>
+      {!!card.commands?.length && <button className="ranCommands" data-failed={!!card.commands.at(-1)!.failed} title={'Ran ' + ranText(card.commands) + '\n' + card.commands.slice(-8).map(c => c.text.slice(0,90) + (c.failed ? ' (failed)' : '')).join('\n')} onClick={() => expand()}>
+        <SquareTerminal size={14}/>{card.commands.length}</button>}
       <RunStats card={card}/>
     </div>}
   </>
@@ -195,6 +237,7 @@ export type TileApi = {
   inspect: (card: Card) => void; expand: (card: Card, fileIndex?: number) => void
   menu: (card: Card, at: Point) => void; edit: (id?: string) => void; write: (card: Card, text?: string) => void
   resize: (card: Card, to: Partial<Card> | 'start' | 'end') => void
+  output: (card: Card, path: string) => void
 }
 type TileProps = {
   api: TileApi; order: number; card: Card; state: string; editing: boolean; children?: ReactNode
@@ -224,7 +267,7 @@ export const Tile = memo(function Tile({ card, state, order, editing, api, child
   const { w, h } = size(card)
   const image = picture(card)
   const note = written(card)
-  const kind = image ? 'image' : note ? 'written' : card.snippet ? 'snippet' : ''
+  const kind = image ? 'image' : note ? 'written' : card.snippet ? 'snippet' : card.terminal ? 'snippet terminal' : ''
   const label = kindName(card) + ' · ' + card.title
   const actions = (e: React.MouseEvent<HTMLElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
@@ -252,7 +295,8 @@ export const Tile = memo(function Tile({ card, state, order, editing, api, child
         : card.snippet ? <><div className="meta row"><FileCode2 size={15}/>
             <strong title={card.title}>{card.customTitle ? card.title : card.snippet.path.split('/').at(-1)}</strong><span className="modelName">{card.snippet.diffLabel ?? card.snippet.start + (card.snippet.end > card.snippet.start ? '–' + card.snippet.end : '')}</span>{tools}</div>
           <Snippet path={card.snippet.path} start={card.snippet.start} code={snippetCode(card.text)} diff={!!card.snippet.diffLabel}/></>
-        : <><div className="meta row"><Header card={card}/>{tools}</div><Face card={card} expand={expand}/></>)}
+        : card.terminal ? <><div className="meta row"><SquareTerminal size={15}/><strong title={card.title}>{card.title}</strong><TerminalStatus card={card}/>{tools}</div><TerminalFace card={card}/></>
+        : <><div className="meta row"><Header card={card}/>{tools}</div><Face card={card} expand={expand} save={path => api.output(card,path)}/></>)}
     </div>
     {!image && <div className="brief" aria-hidden="true">
       <div className="row"><KindIcon card={card}/><RunTag card={card}/></div>

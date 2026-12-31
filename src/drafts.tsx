@@ -26,15 +26,19 @@ export function Editor({ card, byId, picking, activate, closer, update, toggle, 
   const ids = contextIds(card)
   const parent = card.excerpt || card.omitParent ? undefined : card.parents[0]
   const thread = parent ? branchHistory(card,byId) : []
+  // Codex runs commands in both modes. Only Claude needs a choice.
+  const modes = [['Explore','Read-only investigation',{explore:true,shell:undefined}],
+    ['Edit','Allow changes to the checkout',{explore:false,shell:undefined}],
+    ...models.includes('Claude') ? [['Edit + run','Claude can also run commands such as tests. They can write only in this project and have no network',{explore:false,shell:true}] as const] : []] as const
+  const mode = card.explore ? 'Explore' : card.shell && models.includes('Claude') ? 'Edit + run' : 'Edit'
   const detached = card.omitParent && card.parents.length === 1 && !ids.includes(card.parents[0]) && byId.has(card.parents[0])
   return <div className="composer" onPointerDownCapture={e => {
     if (!e.shiftKey && !e.metaKey && !e.ctrlKey && (e.target as Element).closest('textarea,button,input,select')) activate()
   }} onClick={e => { if (e.target instanceof HTMLTextAreaElement) closer() }}>
     <div className="meta row"><Header card={card}/>
       <div className="modeSwitch row" aria-label="Agent permissions">
-        {[true,false].map(explore => <button key={String(explore)} aria-pressed={!!card.explore === explore}
-          title={explore ? 'Read-only investigation' : 'Allow changes to the checkout'}
-          onClick={() => update({explore})}>{explore ? 'Explore' : 'Edit'}</button>)}
+        {modes.map(([name,title,changes]) => <button key={name} aria-pressed={mode === name} title={title}
+          onClick={() => update(changes)}>{name}</button>)}
       </div>
       <button className="end" title="Discard draft" onClick={discard}><Trash2/></button>
     </div>
@@ -102,7 +106,7 @@ export function ContextPicker({ draft, cards, toggle, close }: {
     <div className="choices">
       {options.map(c => <label key={c.id} className="row">
         <input type="checkbox" checked={ids.includes(c.id)} onChange={() => toggle(c.id)}/>
-        <span><strong>{draft.excerpt?.node === c.id ? draft.excerpt.path + ' ' + draft.excerpt.label : c.title}</strong><small>{c.agent ? agentLabel(c.agent) : (c.paths ? 'Project files' : c.files ? 'Files' : c.draft ? 'Draft' : 'You')} · {c.time}
+        <span><strong>{draft.excerpt?.node === c.id ? draft.excerpt.path + ' ' + draft.excerpt.label : c.title}</strong><small>{c.agent ? agentLabel(c.agent) : (c.paths ? 'Project files' : c.files ? 'Files' : c.terminal ? 'Terminal' : c.draft ? 'Draft' : 'You')} · {c.time}
           {draft.parents.includes(c.id) ? ' · Continuation' : ids.includes(c.id) && ' · Context'}{c.files && ' · ' + c.files.map(f => f.name).join(', ')}{c.paths && ' · ' + c.paths.join(', ')}</small></span>
       </label>)}
       {!options.length && <p>No matching nodes or files.</p>}
